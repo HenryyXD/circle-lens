@@ -1,3 +1,12 @@
+> [!NOTE]
+> **This is a fork of [Circle Lens](https://github.com/fauzulkc/circle-lens) by Fauzul Chowdhury.** The app, its name and its icon are his. The fork's Windows app has only these differences:
+>
+> 1. **It works live on Windows 10** (version 2004 and later). There, the original shows a still picture of the screen.
+> 2. **It adds a rectangular lens**, for reading along a line. Like the circle, it stays centred on the pointer. <kbd>Alt</kbd> + <kbd>Shift</kbd> + the arrow keys resize it while it's open. The circle is still there: right-click the tray icon, then Lens shape.
+> 3. **It's easier to read and follow:** the text in the lens is sharper, the lens keeps up with fast monitors without shaking on Windows 10, and it stays on the pointer's monitor instead of spilling onto the next one.
+>
+> Because an update would replace it with the original, this fork doesn't update by itself unless you turn that on. There is no download here yet: [build it](CONTRIBUTING.md) with `npm run build`. Everything below is the original README, and its downloads are the original app. MIT licensed, like the original ([LICENSE](LICENSE)).
+
 <p align="center">
   <a href="https://fauzul.com/circle-lens"><img src="docs/media/banner.png" alt="Circle Lens. Circle twice. Read anything. A screen magnifier that opens right where you're looking." width="100%"></a>
 </p>

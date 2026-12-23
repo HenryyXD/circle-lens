@@ -67,6 +67,7 @@ var (
 	procSetLayeredWindowAttributes  = user32.NewProc("SetLayeredWindowAttributes")
 	procGetWindowLongPtr            = user32.NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtr            = user32.NewProc("SetWindowLongPtrW")
+	procSetProp                     = user32.NewProc("SetPropW")
 	procMonitorFromPoint            = user32.NewProc("MonitorFromPoint")
 	procCreatePopupMenu             = user32.NewProc("CreatePopupMenu")
 	procInsertMenuItem              = user32.NewProc("InsertMenuItemW")
@@ -98,6 +99,10 @@ var (
 	procGetTextExtentPoint32 = gdi32.NewProc("GetTextExtentPoint32W")
 	procTextOut              = gdi32.NewProc("TextOutW")
 	procGdiFlush             = gdi32.NewProc("GdiFlush")
+	procCreateDC             = gdi32.NewProc("CreateDCW")
+	procOpenAdapterFromHdc   = gdi32.NewProc("D3DKMTOpenAdapterFromHdc")
+	procCloseAdapter         = gdi32.NewProc("D3DKMTCloseAdapter")
+	procWaitForVerticalBlank = gdi32.NewProc("D3DKMTWaitForVerticalBlankEvent")
 	procGetTextFace          = gdi32.NewProc("GetTextFaceW")
 
 	procShellNotifyIcon        = shell32.NewProc("Shell_NotifyIconW")

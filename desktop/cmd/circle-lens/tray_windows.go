@@ -38,6 +38,8 @@ const (
 	commandGuide
 	commandNews
 	commandWebsite
+	commandCircle
+	commandStrip    // follows commandCircle: the panel's Shape chips count on it
 	commandShortcut = 500
 	commandLoops    = 100
 	commandZoom     = 200
@@ -288,7 +290,17 @@ func (a *application) showMenu() {
 			sub.choice(commandGap+i, label, gap == a.settings.Gap)
 		}
 	})
+	m.submenu("Lens shape", func(sub *menu) {
+		sub.choice(commandCircle, "Circle", !a.settings.Strip)
+		sub.choice(commandStrip, "Rectangle\tfor reading lines", a.settings.Strip)
+	})
 	m.submenu("Lens size", func(sub *menu) {
+		if a.settings.Strip {
+			for i, choice := range stripChoices {
+				sub.choice(commandSize+i, fmt.Sprintf("%s\t%.0f × %.0f px", choice.label, choice.width, choice.height), i == stripChoiceOf(a.settings))
+			}
+			return
+		}
 		for i, choice := range sizeChoices {
 			label := fmt.Sprintf("%s\t%.0f px", choice.label, choice.radius*2)
 			sub.choice(commandSize+i, label, choice.radius == a.settings.Radius)
@@ -330,14 +342,14 @@ func (a *application) showMenu() {
 		sub.item(commandRecordClose, "Record a close key…", 0)
 	})
 	m.item(commandFast, "Zoom out when moving fast", checkedIf(a.settings.ZoomOutWhenFast))
-	m.item(commandRim, "Convex rim", checkedIf(a.settings.ConvexRim))
+	m.item(commandRim, "Convex rim (circle only)", checkedIf(a.settings.ConvexRim))
 	m.item(commandStartup, "Start with Windows", checkedIf(startsWithWindows()))
 	if !runningInstalled() {
 		m.item(commandInstall, "Install Circle Lens…", 0)
 	}
 	if updatesSupported() {
 		m.separator()
-		m.item(commandAutoUpdate, "Update automatically", checkedIf(a.settings.AutoUpdate))
+		m.item(commandAutoUpdate, "Update automatically (original app)", checkedIf(a.settings.AutoUpdate))
 		label, clickable := a.updateLabel()
 		state := uint32(mfsDisabled)
 		if clickable {
@@ -420,6 +432,8 @@ func (a *application) runCommand(command int) {
 		runNewsWindow()
 	case command == commandWebsite:
 		openAddress(websiteAddress)
+	case command == commandCircle, command == commandStrip:
+		a.setStrip(command == commandStrip)
 	case command == commandFast:
 		a.settings.ZoomOutWhenFast = !a.settings.ZoomOutWhenFast
 		a.save()
@@ -432,6 +446,7 @@ func (a *application) runCommand(command int) {
 		setStartsWithWindows(!startsWithWindows())
 	case command == commandQuit:
 		a.registerKeys(false)
+		a.saveStripSize()
 		procPostQuitMessage.Call(0)
 	case command >= commandLoops && command < commandLoops+len(loopChoices):
 		a.settings.Loops = loopChoices[command-commandLoops].loops
@@ -444,7 +459,11 @@ func (a *application) runCommand(command int) {
 		a.settings.Gap = gapChoices[command-commandGap]
 		a.save()
 	case command >= commandSize && command < commandSize+len(sizeChoices):
-		a.settings.Radius = sizeChoices[command-commandSize].radius
+		if choice := command - commandSize; a.settings.Strip {
+			a.settings.StripWidth, a.settings.StripHeight = stripChoices[choice].width, stripChoices[choice].height
+		} else {
+			a.settings.Radius = sizeChoices[choice].radius
+		}
 		a.save()
 	}
 }

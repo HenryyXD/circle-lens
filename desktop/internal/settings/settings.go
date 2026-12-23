@@ -18,6 +18,12 @@ const (
 	ZoomMax   = 4
 	RadiusMin = 100
 	RadiusMax = 300
+
+	// The strip's size, in DIPs.
+	StripWidthMin  = 400
+	StripWidthMax  = 2400
+	StripHeightMin = 120
+	StripHeightMax = 800
 )
 
 // Settings are what the tray menu changes.
@@ -30,6 +36,11 @@ type Settings struct {
 	Zoom float64 `json:"zoom"`
 	// Radius is the glass radius in DIPs.
 	Radius float64 `json:"radius"`
+	// Strip makes the lens a wide rectangle, for reading along a line, instead of the circle (this fork only).
+	Strip bool `json:"strip"`
+	// StripWidth and StripHeight are the strip's size in DIPs.
+	StripWidth  float64 `json:"stripWidth"`
+	StripHeight float64 `json:"stripHeight"`
 	// Gap is how long, in seconds, after the lens opens or closes before a circle counts again.
 	Gap float64 `json:"gap"`
 	// ZoomOutWhenFast eases the zoom out while the pointer moves fast, and back in as it slows.
@@ -56,8 +67,10 @@ type Settings struct {
 	LastUpdateCheck int64 `json:"lastUpdateCheck"`
 }
 
-// Defaults match the browser extension and BoundStretch's reading lens.
-var Defaults = Settings{Enabled: true, Loops: 2, Zoom: 1.8, Radius: 150, Gap: 1.5, ZoomOutWhenFast: true, ConvexRim: true, Shortcut: shortcut.Default, AutoUpdate: true,
+// Defaults match the browser extension and BoundStretch's reading lens, except for this fork's three: the
+// lens opens as a strip, keeps its zoom when the pointer moves fast, and it doesn't update by itself (an update
+// would be the original Circle Lens).
+var Defaults = Settings{Enabled: true, Loops: 2, Zoom: 1.8, Radius: 150, Strip: true, StripWidth: 1400, StripHeight: 350, Gap: 1.5, ZoomOutWhenFast: false, ConvexRim: true, Shortcut: shortcut.Default, AutoUpdate: false,
 	ZoomInKeys: shortcut.DefaultZoomIn, ZoomOutKeys: shortcut.DefaultZoomOut}
 
 const (
@@ -75,6 +88,9 @@ type raw struct {
 	Loops    *float64 `json:"loops"`
 	Zoom     *float64 `json:"zoom"`
 	Radius   *float64 `json:"radius"`
+	Strip    *bool    `json:"strip"`
+	Width    *float64 `json:"stripWidth"`
+	Height   *float64 `json:"stripHeight"`
 	Gap      *float64 `json:"gap"`
 	Fast     *bool    `json:"zoomOutWhenFast"`
 	Shortcut *string  `json:"shortcut"`
@@ -111,6 +127,15 @@ func (r raw) clean() Settings {
 	if radius, ok := within(r.Radius, RadiusMin, RadiusMax); ok {
 		out.Radius = math.Round(radius)
 	}
+	if r.Strip != nil {
+		out.Strip = *r.Strip
+	}
+	if width, ok := within(r.Width, StripWidthMin, StripWidthMax); ok {
+		out.StripWidth = math.Round(width)
+	}
+	if height, ok := within(r.Height, StripHeightMin, StripHeightMax); ok {
+		out.StripHeight = math.Round(height)
+	}
 	if gap, ok := within(r.Gap, GapMin, GapMax); ok {
 		out.Gap = math.Round(gap*10) / 10
 	}
@@ -127,7 +152,9 @@ func (r raw) clean() Settings {
 	}
 	out.Welcomed = r.Welcomed != nil && *r.Welcomed
 	out.DeclinedInstall = r.Declined != nil && *r.Declined
-	if r.Update != nil {
+	// The original app shares this file and turns updates on by itself; here they would replace this fork
+	// with it. Only a file this fork wrote (the original drops `strip`) says what was chosen here.
+	if r.Update != nil && r.Strip != nil {
 		out.AutoUpdate = *r.Update
 	}
 	whileOpen := func(saved *string, fallback string) string {
@@ -183,9 +210,9 @@ func Load(path string) Settings {
 // Save writes the settings (cleaned) through a temporary file, so a crash never leaves half a file.
 func Save(path string, value Settings) error {
 	enabled, welcomed, fast, rim, keys, declined := value.Enabled, value.Welcomed, value.ZoomOutWhenFast, value.ConvexRim, value.Shortcut, value.DeclinedInstall
-	update, checked := value.AutoUpdate, value.LastUpdateCheck
+	update, checked, strip := value.AutoUpdate, value.LastUpdateCheck, value.Strip
 	zoomIn, zoomOut, closeKey, onOff := value.ZoomInKeys, value.ZoomOutKeys, value.CloseKey, value.OnOffKey
-	cleaned := raw{Enabled: &enabled, Loops: &value.Loops, Zoom: &value.Zoom, Radius: &value.Radius, Gap: &value.Gap, Fast: &fast, Rim: &rim, Shortcut: &keys,
+	cleaned := raw{Enabled: &enabled, Loops: &value.Loops, Zoom: &value.Zoom, Radius: &value.Radius, Strip: &strip, Width: &value.StripWidth, Height: &value.StripHeight, Gap: &value.Gap, Fast: &fast, Rim: &rim, Shortcut: &keys,
 		Welcomed: &welcomed, Declined: &declined, Update: &update, Checked: &checked, ZoomIn: &zoomIn, ZoomOut: &zoomOut, Close: &closeKey, OnOff: &onOff}.clean()
 	data, err := json.MarshalIndent(cleaned, "", "  ")
 	if err != nil {

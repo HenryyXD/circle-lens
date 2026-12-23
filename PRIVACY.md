@@ -15,7 +15,7 @@ Circle Lens is a magnifier. It doesn't collect, store, sell or share personal da
 - **Keyboard:** if your shortcut is a double tap (such as Shift twice), it watches which keys go down and up, to recognise that tap. It never logs, stores or sends keystrokes.
 - **What it stores:** your settings, in `%APPDATA%\CircleLens\settings.json` on your computer.
 - **Network:** only for updates, and only once installed.
-  - With "Update automatically" on (the default), it asks GitHub's API about the latest Circle Lens release about once a day. When there's a newer version, it downloads that release from GitHub.
+  - With "Update automatically" on (the default in the original; off by default in this fork), it asks GitHub's API about the latest Circle Lens release about once a day. When there's a newer version, it downloads that release from GitHub.
   - With it off, it connects only when you press "Check for updates".
   - These requests send what any download sends (your IP address and standard request headers) plus "CircleLens/<version>" as the user agent. GitHub's [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers how GitHub handles requests it receives.
 

@@ -8,6 +8,10 @@
 // GlassScale about its centre) sits in the middle with Pad pixels around it for the drop shadow and the
 // zoom label. The pointer is always at the canvas centre, and canvas offset d shows the screen point
 // pointer + d / (zoom × glassScale).
+//
+// The strip (this fork's rectangular lens) is the same glass pulled apart by a straight part: a rectangle
+// with corners of radius R. Everything that is a distance from the centre in the circle is a distance from
+// that straight part's middle rectangle here, so a glass with no straight part is exactly the circle.
 package render
 
 import (
@@ -40,6 +44,7 @@ type Capture struct {
 
 	blurred      *Image
 	blurredScale int
+	magnified    magnified
 }
 
 // Theme is the glass's palette, as RGB.
@@ -63,6 +68,13 @@ func Pad(scale float64) int { return int(math.Ceil(72 * scale)) }
 // Side is the canvas's width and height for a glass of `radius` pixels.
 func Side(radius, scale float64) int { return 2*int(math.Round(radius)) + 2*Pad(scale) }
 
+// Size is the canvas's width and height for a glass with a straight part `straightX` and `straightY`
+// pixels either side of its centre (whole pixels), and corners of `radius`.
+func Size(radius, straightX, straightY, scale float64) (width, height int) {
+	side := Side(radius, scale)
+	return side + 2*int(straightX), side + 2*int(straightY)
+}
+
 // SourceRadius is how far from the pointer, in screen pixels, a frame at `zoom` samples the screen:
 // what a capture must cover (plus room for the blur).
 func SourceRadius(radius, zoom, scale float64) float64 {
@@ -73,9 +85,15 @@ func SourceRadius(radius, zoom, scale float64) float64 {
 type Scene struct {
 	Frame  lens.Frame
 	Radius float64 // the full glass radius, in pixels
-	Theme  Theme
+	// StraightX and StraightY are half the straight part of a strip's sides, in whole pixels, and Radius is
+	// then its corners'. Both 0: the circle.
+	StraightX, StraightY float64
+	Theme                Theme
 	// Label is the zoom label sprite (premultiplied), drawn centred under the glass; nil for none.
 	Label *Image
+	// OffsetX and OffsetY are how far the pointer is from the glass's centre, in pixels at its full size:
+	// not 0 only where the glass has stopped at the edge of the screen (lens.GlassPlace).
+	OffsetX, OffsetY float64
 	// EdgeRamp eases the zoom off in a thin band at the rim, like a convex glass (see edgeRampBand).
 	EdgeRamp bool
 }
@@ -115,8 +133,9 @@ type rampPixel struct {
 }
 
 type layerKey struct {
-	side                    int
+	width, height           int
 	radius, scale           float64
+	straightX, straightY    float64
 	glassScale, alpha, blur float64
 	theme                   Theme
 	label                   *Image
@@ -129,15 +148,18 @@ func Compose(canvas *Image, capture *Capture, scene Scene) {
 	(&Renderer{}).Compose(canvas, capture, scene)
 }
 
-// Compose draws `scene` into `canvas` (sized Side(scene.Radius, capture.Scale)), from `capture`.
+// Compose draws `scene` into `canvas` (sized Side(scene.Radius, capture.Scale), or Size for a strip), from
+// `capture`.
 func (renderer *Renderer) Compose(canvas *Image, capture *Capture, scene Scene) {
 	frame := scene.Frame
 	key := layerKey{
-		side: canvas.Width, radius: math.Round(scene.Radius), scale: capture.Scale,
+		width: canvas.Width, height: canvas.Height, radius: math.Round(scene.Radius), scale: capture.Scale,
+		straightX: scene.StraightX, straightY: scene.StraightY,
 		glassScale: frame.GlassScale, alpha: frame.Alpha, blur: frame.Blur, theme: scene.Theme,
 		label: scene.Label, labelAlpha: frame.LabelAlpha, labelLift: frame.LabelLift,
 		// The rim cannot be seen through a blurred, changing glass: leave it out while opening or closing.
-		edgeRamp: scene.EdgeRamp && frame.Blur < 0.05,
+		// A strip has none: it is for reading along a line, and the rim would bend the text.
+		edgeRamp: scene.EdgeRamp && frame.Blur < 0.05 && scene.StraightX == 0 && scene.StraightY == 0,
 	}
 	if key != renderer.key || len(renderer.layer) != len(canvas.Pixels) {
 		renderer.build(key)
@@ -153,7 +175,9 @@ func (renderer *Renderer) Compose(canvas *Image, capture *Capture, scene Scene) 
 	}
 
 	pad := float64(Pad(capture.Scale))
-	centre := pad + key.radius
+	// The canvas point that shows what is under the pointer. It scales with the glass, about its centre.
+	centreX, centreY := pad+key.radius+key.straightX, pad+key.radius+key.straightY
+	focusX, focusY := centreX+scene.OffsetX*frame.GlassScale, centreY+scene.OffsetY*frame.GlassScale
 	perZoom := 1 / (math.Max(1, frame.Zoom) * frame.GlassScale)
 	originX := capture.PointerX - float64(capture.Left)
 	originY := capture.PointerY - float64(capture.Top)
@@ -165,32 +189,48 @@ func (renderer *Renderer) Compose(canvas *Image, capture *Capture, scene Scene) 
 		blurMix = int(min(1, frame.Blur/lens.BlurMax) * 256)
 		blurFactor = float64(capture.blurredScale)
 	}
+	// The sharp path: the magnified capture, moved by whole pixels (so the pointer's point is up to half a
+	// pixel off).
+	sharp := &capture.magnified
+	var shiftX, shiftY int
+	if frame.Zoom != sharp.zoom || frame.GlassScale != 1 || blurred != nil {
+		sharp = nil
+	} else {
+		snap := func(focus *float64, pointer float64) int {
+			moved := math.Round(pointer*sharp.zoom - *focus)
+			*focus = pointer*sharp.zoom - moved
+			return int(moved)
+		}
+		shiftX, shiftY = snap(&focusX, capture.PointerX)-sharp.left, snap(&focusY, capture.PointerY)-sharp.top
+	}
 	backdrop := scene.Theme.Backdrop
-	side := canvas.Width
+	width := canvas.Width
 	parallelRows(canvas.Height, func(y int) {
 		if renderer.spans[y][0] >= renderer.spans[y][1] {
 			return
 		}
 		span := renderer.flat[y]
-		out := canvas.Pixels[y*side*4 : (y+1)*side*4]
-		layer := renderer.layer[y*side*4 : (y+1)*side*4]
-		weights := renderer.weight[y*side : (y+1)*side]
+		out := canvas.Pixels[y*width*4 : (y+1)*width*4]
+		layer := renderer.layer[y*width*4 : (y+1)*width*4]
+		weights := renderer.weight[y*width : (y+1)*width]
 		// Source position of the first pixel in the span; it steps by perZoom per pixel.
-		sourceY := originY + (float64(y)+0.5-centre)*perZoom
-		sourceX := originX + (float64(span[0])+0.5-centre)*perZoom
+		sourceY := originY + (float64(y)+0.5-focusY)*perZoom
+		sourceX := originX + (float64(span[0])+0.5-focusX)*perZoom
 		if span[0] < span[1] {
-			if blurred != nil {
+			if sharp != nil {
+				sharp.row(out, layer, weights, span, shiftX, y+shiftY, backdrop)
+			} else if blurred != nil {
 				renderer.blurredRow(out, layer, weights, span, capture, blurred, sourceX, sourceY, perZoom, blurFactor, blurMix, backdrop)
 			} else {
 				sharpRow(out, layer, weights, span, &capture.Image, sourceX, sourceY, perZoom, backdrop)
 			}
 		}
-		// The edge ramp, pixel by pixel: each shows the screen a little further from the centre.
-		dy := float64(y) + 0.5 - centre
+		// The edge ramp, pixel by pixel: each shows the screen a little further from the glass's centre.
 		for _, ramp := range renderer.ramped[y] {
 			x := int(ramp.x)
-			reach := perZoom * float64(ramp.outward)
-			rx, ry := originX+(float64(x)+0.5-centre)*reach, originY+dy*reach
+			px, py, further := float64(x)+0.5, float64(y)+0.5, float64(ramp.outward)-1
+			rx := originX + (px-focusX+(px-centreX)*further)*perZoom
+			ry := originY + (py-focusY+(py-centreY)*further)*perZoom
 			b, g, r := sampleAt(&capture.Image, rx, ry, backdrop)
 			if blurred != nil {
 				bb, bg, br := sampleAt(blurred, rx/blurFactor, ry/blurFactor, backdrop)
@@ -337,13 +377,13 @@ func clampByte(value int) byte {
 // edge is worked out pixel by pixel.
 func (renderer *Renderer) build(key layerKey) {
 	renderer.key = key
-	side := key.side
-	if len(renderer.layer) != side*side*4 {
-		renderer.layer = make([]byte, side*side*4)
-		renderer.weight = make([]uint16, side*side)
-		renderer.spans = make([][2]int, side)
-		renderer.flat = make([][2]int, side)
-		renderer.ramped = make([][]rampPixel, side)
+	width, height := key.width, key.height
+	if len(renderer.layer) != width*height*4 || len(renderer.spans) != height {
+		renderer.layer = make([]byte, width*height*4)
+		renderer.weight = make([]uint16, width*height)
+		renderer.spans = make([][2]int, height)
+		renderer.flat = make([][2]int, height)
+		renderer.ramped = make([][]rampPixel, height)
 	}
 	clear(renderer.layer)
 	clear(renderer.weight)
@@ -354,7 +394,7 @@ func (renderer *Renderer) build(key layerKey) {
 	for y := range renderer.spans {
 		renderer.spans[y] = [2]int{}
 	}
-	layer := &Image{Pixels: renderer.layer, Width: side, Height: side}
+	layer := &Image{Pixels: renderer.layer, Width: width, Height: height}
 	s := key.scale
 	pad := float64(Pad(s))
 	if key.alpha > 0 {
@@ -362,24 +402,29 @@ func (renderer *Renderer) build(key layerKey) {
 		r := key.radius * gs
 		k := s * gs // CSS pixel → canvas pixel, inside the scaled glass
 		blur := key.blur * k
-		centre := pad + key.radius
+		centreX, centreY := pad+key.radius+key.straightX, pad+key.radius+key.straightY
+		straightX, straightY := key.straightX*gs, key.straightY*gs
+		// How far (dx, dy) from the centre is from the straight part's middle rectangle.
+		from := func(dx, dy float64) float64 {
+			dx, dy = pastStraight(dx, straightX), pastStraight(dy, straightY)
+			return math.Sqrt(dx*dx + dy*dy)
+		}
 		// Two drop shadows, as in lens.css: 0 18px 50px -12px (35%) and 0 4px 14px -6px (25%).
 		wide, tight := newShadow(r-12*k, 25*k, 0.35), newShadow(r-6*k, 7*k, 0.25)
 		// The inset shadow, inset 0 10px 30px -18px (35%): a soft darkening along the top inside edge.
 		inset := newShadow(r+18*k, 15*k, 1)
-		renderer.dropShadow.fill(side, func(x, y float64) float64 {
-			dx, wideDy, tightDy := x-centre, y-centre-18*k, y-centre-4*k
-			return 1 - (1-wide.at(math.Sqrt(dx*dx+wideDy*wideDy)))*(1-tight.at(math.Sqrt(dx*dx+tightDy*tightDy)))
+		renderer.dropShadow.fill(width, height, func(x, y float64) float64 {
+			dx, dy := x-centreX, y-centreY
+			return 1 - (1-wide.at(from(dx, dy-18*k)))*(1-tight.at(from(dx, dy-4*k)))
 		})
-		renderer.insetKeep.fill(side, func(x, y float64) float64 {
-			dx, dy := x-centre, y-centre-10*k
-			return 1 - 0.35*(1-inset.at(math.Sqrt(dx*dx+dy*dy)))
+		renderer.insetKeep.fill(width, height, func(x, y float64) float64 {
+			return 1 - 0.35*(1-inset.at(from(x-centreX, y-centreY-10*k)))
 		})
 		edge := 1 + blur
 		innerEdge := r - 2*k
 		job := layerJob{
 			renderer: renderer, theme: key.theme,
-			centre: centre, r: r, innerEdge: innerEdge, edge: edge, alpha: key.alpha, highlight: k,
+			centreX: centreX, centreY: centreY, straightX: straightX, straightY: straightY, r: r, innerEdge: innerEdge, edge: edge, alpha: key.alpha, highlight: k,
 			// Outside this, only shadow; inside that, only content (and the inset shadow's darkening).
 			ringOuter: r + edge/2 + 1, ringInner: math.Max(0, innerEdge-k-2),
 			rampFrom: math.Inf(1), rampSpan: edgeRampBand * k, rampShift: edgeRampShift * k,
@@ -388,36 +433,35 @@ func (renderer *Renderer) build(key layerKey) {
 		if key.edgeRamp {
 			job.rampFrom = innerEdge - job.rampSpan
 		}
-		parallelRows(side, job.row)
+		parallelRows(height, job.row)
 	}
 	if key.label != nil && key.labelAlpha > 0 {
 		// lens.css: the label's bottom edge sits 26px below the (unscaled) glass, centred.
-		top := pad + 2*key.radius + 26*s - float64(key.label.Height) - key.labelLift*s
-		blit(layer, key.label, int(math.Round(pad+key.radius-float64(key.label.Width)/2)), int(math.Round(top)), key.labelAlpha)
+		top := pad + 2*(key.radius+key.straightY) + 26*s - float64(key.label.Height) - key.labelLift*s
+		blit(layer, key.label, int(math.Round(pad+key.radius+key.straightX-float64(key.label.Width)/2)), int(math.Round(top)), key.labelAlpha)
 		// The label sits below the glass, so it never overlaps a content pixel.
 	}
 }
 
 // grid is a smooth quantity (a shadow) sampled every gridStep pixels and interpolated between.
 type grid struct {
-	values      []float32
-	columns     int
-	rows        int
-	sampledSide int
+	values                      []float32
+	columns                     int
+	rows                        int
+	sampledWidth, sampledHeight int
 }
 
 const gridStep = 4
 
-// fill samples `at` (canvas pixel coordinates) on the grid for a canvas `side` pixels square.
-func (g *grid) fill(side int, at func(x, y float64) float64) {
-	n := side/gridStep + 2
-	if g.sampledSide != side {
-		g.values = make([]float32, n*n)
-		g.columns, g.rows, g.sampledSide = n, n, side
+// fill samples `at` (canvas pixel coordinates) on the grid for a canvas `width` by `height` pixels.
+func (g *grid) fill(width, height int, at func(x, y float64) float64) {
+	if g.sampledWidth != width || g.sampledHeight != height {
+		g.columns, g.rows, g.sampledWidth, g.sampledHeight = width/gridStep+2, height/gridStep+2, width, height
+		g.values = make([]float32, g.columns*g.rows)
 	}
-	parallelRows(n, func(j int) {
-		for i := 0; i < n; i++ {
-			g.values[j*n+i] = float32(at(float64(i*gridStep), float64(j*gridStep)))
+	parallelRows(g.rows, func(j int) {
+		for i := 0; i < g.columns; i++ {
+			g.values[j*g.columns+i] = float32(at(float64(i*gridStep), float64(j*gridStep)))
 		}
 	})
 }
@@ -436,36 +480,43 @@ func (g *grid) at(x, y float64) float64 {
 }
 
 type layerJob struct {
-	renderer                   *Renderer
-	theme                      Theme
-	centre, r, innerEdge, edge float64
-	alpha, highlight           float64
-	ringOuter, ringInner       float64
-	rampFrom, rampSpan         float64
-	rampShift                  float64
-	reach                      float64
+	renderer             *Renderer
+	theme                Theme
+	centreX, centreY     float64
+	straightX, straightY float64
+	r, innerEdge, edge   float64
+	alpha, highlight     float64
+	ringOuter, ringInner float64
+	rampFrom, rampSpan   float64
+	rampShift            float64
+	reach                float64
+}
+
+// pastStraight is how far a distance from the centre goes past the straight part, or 0 within it.
+func pastStraight(distance, straight float64) float64 {
+	return math.Max(0, math.Abs(distance)-straight)
 }
 
 // row draws one row of the layer and its content weights. Everything in the lens is mirror-symmetric
 // left to right (the canvas is centred on the glass), so only the left half is worked out.
 func (j *layerJob) row(y int) {
 	py := float64(y) + 0.5
-	dy := py - j.centre
-	if math.Abs(dy) > j.reach {
+	dy := pastStraight(py-j.centreY, j.straightY)
+	if dy > j.reach {
 		return
 	}
 	renderer := j.renderer
-	side := renderer.key.side
-	span := math.Sqrt(j.reach*j.reach - dy*dy)
-	from, to := max(0, int(j.centre-span)), (side+1)/2
-	out := renderer.layer[y*side*4 : (y+1)*side*4]
-	weights := renderer.weight[y*side : (y+1)*side]
-	contentFrom, flatFrom := side, side
+	width := renderer.key.width
+	span := j.straightX + math.Sqrt(j.reach*j.reach-dy*dy)
+	from, to := max(0, int(j.centreX-span)), (width+1)/2
+	out := renderer.layer[y*width*4 : (y+1)*width*4]
+	weights := renderer.weight[y*width : (y+1)*width]
+	contentFrom, flatFrom := width, width
 	outerSquared, innerSquared, rampSquared := j.ringOuter*j.ringOuter, j.ringInner*j.ringInner, j.rampFrom*j.rampFrom
 	theme := j.theme
 	for x := from; x < to; x++ {
 		px := float64(x) + 0.5
-		dx := px - j.centre
+		dx := pastStraight(px-j.centreX, j.straightX)
 		distanceSquared := dx*dx + dy*dy
 		var pixel [4]byte
 		weight := 0
@@ -506,7 +557,7 @@ func (j *layerJob) row(y int) {
 			pixel = [4]byte{byte(addB*c + 0.5), byte(addG*c + 0.5), byte(addR*c + 0.5), byte((coverage+shade*(1-coverage))*j.alpha*255 + 0.5)}
 			weight = int(keep*c*weightOne + 0.5)
 		}
-		mirror := side - 1 - x
+		mirror := width - 1 - x
 		copy(out[x*4:x*4+4], pixel[:])
 		copy(out[mirror*4:mirror*4+4], pixel[:])
 		if weight > 0 {
@@ -523,11 +574,11 @@ func (j *layerJob) row(y int) {
 			}
 		}
 	}
-	if contentFrom < side {
-		renderer.spans[y] = [2]int{contentFrom, side - contentFrom}
+	if contentFrom < width {
+		renderer.spans[y] = [2]int{contentFrom, width - contentFrom}
 	}
-	if flatFrom < side {
-		renderer.flat[y] = [2]int{flatFrom, side - flatFrom}
+	if flatFrom < width {
+		renderer.flat[y] = [2]int{flatFrom, width - flatFrom}
 	}
 }
 

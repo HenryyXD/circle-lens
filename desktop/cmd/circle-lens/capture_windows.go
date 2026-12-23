@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"circlelens/internal/lens"
 	"circlelens/internal/render"
 )
 
@@ -35,6 +36,11 @@ const (
 	// leadDip is the margin (in DIPs) a capture takes beyond what the glass needs, so the pointer can
 	// move a little before a new one is due.
 	leadDip = 32
+	// A moving pointer has a new one taken this much early, reaching this far ahead of it, so the glass
+	// doesn't get past the newest capture while the next is on its way.
+	aheadDue   = 20 * time.Millisecond
+	aheadReach = 60 * time.Millisecond
+	aheadDip   = 300 // at most
 )
 
 type capturer struct {
@@ -42,6 +48,10 @@ type capturer struct {
 	// Set by the UI thread: the glass radius in DIPs, and the zoom it last drew (smaller zoom, wider capture).
 	radiusDip atomic.Uint64
 	zoom      atomic.Uint64
+	// strip: the strip's size, or nil for the circle. Also set by the UI thread.
+	strip atomic.Pointer[stripGlass]
+	// sharpZoom: the zoom to magnify each capture for before it's delivered, or 0 while the zoom moves.
+	sharpZoom atomic.Uint64
 	// animating: the UI wants a frame every refresh (opening, closing, a zoom glide), changed or not.
 	animating atomic.Bool
 	// once: capture a single still and keep drawing it (when Windows cannot leave our window out of
@@ -62,19 +72,24 @@ type capturer struct {
 	last []byte
 }
 
-func startCapturer(window uintptr, radiusDip, zoom float64, once bool) *capturer {
+// stripGlass is half the size of the strip (the rectangular lens) on screen, in pixels.
+type stripGlass struct{ halfWidth, halfHeight float64 }
+
+func startCapturer(window uintptr, radiusDip float64, strip *stripGlass, zoom float64, once bool) *capturer {
 	c := &capturer{window: window, once: once, wanted: make(chan struct{}, 1),
 		back: &render.Capture{}, ready: &render.Capture{}, front: &render.Capture{}}
 	c.radiusDip.Store(math.Float64bits(radiusDip))
+	c.strip.Store(strip)
 	c.zoom.Store(math.Float64bits(zoom))
 	c.running.Store(true)
-	c.done.Add(2)
+	c.done.Add(1)
 	go c.tickLoop()
 	go c.captureLoop()
 	return c
 }
 
-// stop ends both threads and waits for them.
+// stop ends both threads and waits for the capturing one. The ticker, which only reads the pointer, ends at its
+// next refresh: that isn't waited for, as a monitor that is off may not have one.
 func (c *capturer) stop() {
 	c.running.Store(false)
 	select {
@@ -100,12 +115,12 @@ func (c *capturer) take() *render.Capture {
 
 // tickLoop runs once per display refresh.
 func (c *capturer) tickLoop() {
-	defer c.done.Done()
 	runtime.LockOSThread()
 	var lastCursor point
 	first := true
+	var clock refreshClock
+	defer clock.close()
 	for c.running.Load() {
-		started := time.Now()
 		var cursor point
 		procGetCursorPos.Call(uintptr(unsafe.Pointer(&cursor)))
 		moved := cursor != lastCursor || first
@@ -120,7 +135,7 @@ func (c *capturer) tickLoop() {
 		if moved || c.animating.Load() || c.fresh.Load() {
 			c.requestFrame()
 		}
-		waitForComposition(started)
+		clock.wait(cursor)
 	}
 }
 
@@ -130,13 +145,10 @@ func (c *capturer) requestFrame() {
 	}
 }
 
-// waitForComposition waits for the display's next refresh; if DWM returns at once (composition
-// paused), it paces by the clock instead.
-func waitForComposition(started time.Time) {
-	procDwmFlush.Call()
-	if elapsed := time.Since(started); elapsed < 2*time.Millisecond {
-		time.Sleep(8*time.Millisecond - elapsed)
-	}
+// ahead is how far a pointer moving at `speed` (pixels a second) gets in `within`, before and after it.
+func ahead(speed float64, within time.Duration, most float64) (before, after float64) {
+	distance := math.Max(-most, math.Min(most, speed*within.Seconds()))
+	return math.Max(0, -distance), math.Max(0, distance)
 }
 
 // captureLoop copies the screen around the pointer each time the ticker asks and a capture is due.
@@ -156,6 +168,8 @@ func (c *capturer) captureLoop() {
 		left, top, right, bottom int
 		lastCapture              time.Time
 		changing                 bool
+		last                     point
+		lastAt                   time.Time
 	)
 	for range c.wanted {
 		if !c.running.Load() {
@@ -170,14 +184,35 @@ func (c *capturer) captureLoop() {
 		scale := monitorScale(cursor)
 		radius := math.Float64frombits(c.radiusDip.Load()) * scale
 		zoom := math.Float64frombits(c.zoom.Load())
-		need := int(math.Ceil(render.SourceRadius(radius, zoom, scale)))
+		half, corner := stripGlass{radius, radius}, radius
+		if strip := c.strip.Load(); strip != nil {
+			half, corner = *strip, math.Round(lens.StripCorner*scale)
+		}
+		var speedX, speedY float64
+		if elapsed := started.Sub(lastAt).Seconds(); !lastAt.IsZero() && elapsed > 0 {
+			speedX, speedY = float64(cursor.X-last.X)/elapsed, float64(cursor.Y-last.Y)/elapsed
+		}
+		last, lastAt = cursor, started
 
-		// Only the desktop can be captured: past its edge the glass shows its backdrop.
-		virtualLeft, virtualTop := int(systemMetric(smXVirtualScreen)), int(systemMetric(smYVirtualScreen))
-		virtualRight, virtualBottom := virtualLeft+int(systemMetric(smCxVirtualScreen)), virtualTop+int(systemMetric(smCyVirtualScreen))
-		covered := captured &&
-			(int(cursor.X)-need >= left || left == virtualLeft) && (int(cursor.X)+need <= right || right == virtualRight) &&
-			(int(cursor.Y)-need >= top || top == virtualTop) && (int(cursor.Y)+need <= bottom || bottom == virtualBottom)
+		// What the glass shows (lens.GlassPlace), which is all on the pointer's monitor, and what it will
+		// show if the pointer goes on.
+		monitor := screenArea(cursor)
+		x, y := float64(cursor.X)+0.5, float64(cursor.Y)+0.5
+		centreX, centreY := lens.GlassPlace(x, y, corner, half.halfWidth-corner, half.halfHeight-corner,
+			float64(monitor.Left), float64(monitor.Top), float64(monitor.Right), float64(monitor.Bottom))
+		reach := func(pointer, centre, half, low, high, speed float64, within time.Duration, lead float64) (int, int) {
+			middle := pointer - (pointer-centre)/math.Max(1, zoom)
+			source := render.SourceRadius(half, zoom, scale)
+			before, after := ahead(speed, within, aheadDip*scale)
+			return int(math.Max(low, math.Floor(middle-source-before-lead))), int(math.Min(high, math.Ceil(middle+source+after+lead)))
+		}
+		area := func(within time.Duration, lead float64) (left, top, right, bottom int) {
+			left, right = reach(x, centreX, half.halfWidth, float64(monitor.Left), float64(monitor.Right), speedX, within, lead)
+			top, bottom = reach(y, centreY, half.halfHeight, float64(monitor.Top), float64(monitor.Bottom), speedY, within, lead)
+			return
+		}
+		needLeft, needTop, needRight, needBottom := area(aheadDue, 0)
+		covered := captured && needLeft >= left && needTop >= top && needRight <= right && needBottom <= bottom
 		every := quietEvery
 		if changing {
 			every = liveEvery
@@ -186,16 +221,12 @@ func (c *capturer) captureLoop() {
 			continue
 		}
 
-		half := need + int(math.Ceil(leadDip*scale))
-		nextLeft, nextTop := max(virtualLeft, int(cursor.X)-half), max(virtualTop, int(cursor.Y)-half)
-		nextRight, nextBottom := min(virtualRight, int(cursor.X)+half), min(virtualBottom, int(cursor.Y)+half)
+		nextLeft, nextTop, nextRight, nextBottom := area(aheadReach, math.Ceil(leadDip*scale))
 		if c.once {
 			// A still is all the glass will ever show, so it takes the whole monitor: the pointer can go
 			// anywhere on it. (Sized from the zoom, it covered little more than the glass, and moving
 			// away showed backdrop.)
-			monitor := screenArea(cursor)
-			nextLeft, nextTop = max(virtualLeft, int(monitor.Left)), max(virtualTop, int(monitor.Top))
-			nextRight, nextBottom = min(virtualRight, int(monitor.Right)), min(virtualBottom, int(monitor.Bottom))
+			nextLeft, nextTop, nextRight, nextBottom = int(monitor.Left), int(monitor.Top), int(monitor.Right), int(monitor.Bottom)
 		}
 		width, height := nextRight-nextLeft, nextBottom-nextTop
 		if width <= 0 || height <= 0 {
@@ -209,7 +240,9 @@ func (c *capturer) captureLoop() {
 				continue
 			}
 		}
-		procBitBlt.Call(surface.dc, 0, 0, uintptr(width), uintptr(height), screen, uintptr(nextLeft), uintptr(nextTop), srcCopy|captureBlt)
+		// Without CAPTUREBLT, which can make the pointer flicker at every copy. While DWM composes the
+		// screen, as it always does since Windows 8, layered windows are in the copy anyway.
+		procBitBlt.Call(surface.dc, 0, 0, uintptr(width), uintptr(height), screen, uintptr(nextLeft), uintptr(nextTop), srcCopy)
 		procGdiFlush.Call()
 		moved := !captured || nextLeft != left || nextTop != top || nextRight != right || nextBottom != bottom
 		left, top, right, bottom = nextLeft, nextTop, nextRight, nextBottom
@@ -258,7 +291,10 @@ func (c *capturer) publish(surface *dib, left, top, width, height int, scale flo
 	for y := 0; y < height; y++ {
 		copy(back.Pixels[y*width*4:(y+1)*width*4], surface.Pixels[y*surface.Width*4:])
 	}
-	*back = render.Capture{Image: render.Image{Pixels: back.Pixels, Width: width, Height: height}, Left: left, Top: top, Scale: scale}
+	back.Reset(render.Image{Pixels: back.Pixels, Width: width, Height: height}, left, top, scale)
+	if zoom := math.Float64frombits(c.sharpZoom.Load()); zoom > 0 {
+		back.Magnify(zoom) // here, so it doesn't hold up a frame
+	}
 
 	c.mutex.Lock()
 	c.back, c.ready = c.ready, back

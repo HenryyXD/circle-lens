@@ -63,6 +63,10 @@ To build it yourself, run `npm run build:desktop`, which needs Go 1.22 or later 
 
 ### Keys while the lens is open
 
+- **This fork only:** the lens can be a rectangle (**Lens shape**), and is one by default. Like the circle, it stays centred on the pointer and follows it. `Alt+Shift+→`/`←` make it wider or narrower and `Alt+Shift+↑`/`↓` taller or shorter while it's open, and it remembers. It has no convex rim, so lines of text stay straight.
+- **This fork only:** near the edge of a monitor the lens stops there instead of continuing on the next one. The pointer then leaves its centre, and what is under the pointer is still what the lens shows there.
+- **This fork only:** at rest, the magnified picture is made with a sharper filter (Catmull-Rom, then a light sharpening), and moves by whole pixels so that letters don't shimmer. It is still an enlargement of the pixels on the screen: only the app that draws the text (its own zoom, or Windows' display scaling) can make it as sharp as larger text.
+- **This fork only:** on Windows, frames follow the refresh of the monitor the pointer is on, and on Windows 10 the lens moves inside a window that stays still, so it doesn't shake.
 - Zoom in and out are `Ctrl+=`/`Ctrl+−` by default (and the keypad's `+`/`−`), plus Ctrl + wheel.
 - There's no close key unless you set one: Esc, or any combination you record. The shortcut always closes the lens too.
 - Change them in the panel or under "Keys while the lens is open" in the menu.
@@ -75,7 +79,7 @@ To build it yourself, run `npm run build:desktop`, which needs Go 1.22 or later 
 
 Two optional touches, both on by default:
 
-- **Zoom out when moving fast.** Quick movement eases the zoom out, to half the zoom at full speed but never below 1×, and back in as you slow down. Scrolling under the lens does the same, in proportion to how fast it scrolls:
+- **Zoom out when moving fast** (in this fork, off until you turn it on in the settings panel). Quick movement eases the zoom out, to half the zoom at full speed but never below 1×, and back in as you slow down. Scrolling under the lens does the same, in proportion to how fast it scrolls:
 
   | Lens | A notch every 400 ms | every 90 ms | every 30 ms |
   |---|---|---|---|
@@ -100,10 +104,12 @@ Settings live in `%APPDATA%\CircleLens\settings.json`. If the app ever closes by
 
 ## Updates
 
+> **In this fork, automatic updates are off by default,** also after the original app was installed. The releases below are the original's: updating, by itself or on demand, replaces this fork with the original app.
+
 The installed app keeps itself up to date from this repository's [releases](https://github.com/fauzulkc/circle-lens/releases):
 
 - **Automatically,** by default. It checks GitHub about once a day; the first check comes a minute and a half after it starts. A newer version is downloaded and checked: it must come from this repository's releases, match the size and SHA-256 digest GitHub publishes for it, and report the expected version. Anything else is deleted unrun. The update then waits until the lens is closed and the settings panel isn't open, swaps itself in within a second or two, and a notification says it's done; click it to see what's new.
-- **On demand.** "Check for updates", beside the version in the panel or in the right-click menu, checks right away. If there's a newer version, it offers "Update to …".
+- **On demand.** "Check for updates", beside the version in the panel or in the right-click menu, checks right away. If there's a newer version, it offers "Install original …".
 - **Off.** Turn off "Update automatically" in the panel or menu, and the app never connects on its own. "Check for updates" still works when you want it.
 
 Updates need the installed copy. A copy run straight from a download offers to install instead. Version 0.5.0 and earlier don't update themselves, so install 0.6.0 by hand once.

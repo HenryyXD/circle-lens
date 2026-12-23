@@ -74,7 +74,7 @@ func TestCaptureExclusion(t *testing.T) {
 	blend := blendFunction{SourceConstantAlpha: 255, AlphaFormat: acSrcAlpha}
 	if lens.blended {
 		lens.canvas = canvas
-		lens.putBlended(destination)
+		lens.putBlended(destination, screenArea(destination))
 		note("shown as a blended window; the spot was magenta before showing it: %v", before)
 	} else {
 		shown, _, err := procUpdateLayeredWindow.Call(lens.window, 0, uintptr(unsafe.Pointer(&destination)), uintptr(unsafe.Pointer(&dimensions)), canvas.dc,

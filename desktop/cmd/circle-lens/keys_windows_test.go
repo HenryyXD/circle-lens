@@ -38,6 +38,10 @@ func TestChoosingKeysWhileOpen(t *testing.T) {
 	}
 	refused("zoomOut", "Esc", "already does close the lens")
 
+	a.settings.Strip = true
+	refused("close", "Alt+Shift+Up", "already resizes")
+	a.settings.Strip = false
+
 	a.setKeyWhileOpen("zoomIn", "Ctrl+Up")
 	if a.settings.ZoomInKeys != "Ctrl+Up" {
 		t.Fatalf("zoom in %q, want Ctrl+Up (note %q)", a.settings.ZoomInKeys, a.shortcutNote)

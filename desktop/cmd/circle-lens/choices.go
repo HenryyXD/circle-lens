@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"circlelens/internal/settings"
+)
 
 // The choices the menus offer, the same on every system.
 var (
@@ -20,7 +24,22 @@ var (
 		radius float64
 		label  string
 	}{{100, "Small"}, {150, "Medium"}, {200, "Large"}, {300, "Extra large"}}
+	// The rectangle's sizes, one for each of sizeChoices.
+	stripChoices = []struct {
+		width, height float64
+		label         string
+	}{{1000, 250, "Small"}, {1400, 350, "Medium"}, {1800, 450, "Large"}, {2200, 600, "Extra large"}}
 )
+
+// stripChoiceOf is which of stripChoices is chosen, or -1 for a size set with the resize keys.
+func stripChoiceOf(s settings.Settings) int {
+	for i, choice := range stripChoices {
+		if choice.width == s.StripWidth && choice.height == s.StripHeight {
+			return i
+		}
+	}
+	return -1
+}
 
 func loopsLabel(loops float64) string {
 	for _, choice := range loopChoices {

@@ -46,6 +46,11 @@ const (
 	hotkeyClose  = 7
 	hotkeyProbe  = 8 // checking whether another app has a combination
 	hotkeyOnOff  = 9
+	// The strip's size, while it's open.
+	hotkeyWider    = 10
+	hotkeyNarrower = 11
+	hotkeyTaller   = 12
+	hotkeyShorter  = 13
 )
 
 type application struct {
@@ -65,6 +70,7 @@ type application struct {
 	shortcutNoteUntil time.Time
 	capturer          *capturer
 	state             *lens.State
+	stripResized      bool // the keys changed its size, and that isn't saved yet
 	dark              bool
 	keysRegistered    bool
 	trayIcon          uintptr
@@ -290,6 +296,14 @@ func windowProcedure(window, msg, wParam, lParam uintptr) uintptr {
 			app.zoomBy(0.2)
 		case hotkeyOut, hotkeyPadOut:
 			app.zoomBy(-0.2)
+		case hotkeyWider:
+			app.resizeStrip(stripStepWidth, 0)
+		case hotkeyNarrower:
+			app.resizeStrip(-stripStepWidth, 0)
+		case hotkeyTaller:
+			app.resizeStrip(0, stripStepHeight)
+		case hotkeyShorter:
+			app.resizeStrip(0, -stripStepHeight)
 		case hotkeyClose:
 			app.close()
 		case hotkeyOnOff:
@@ -300,6 +314,9 @@ func windowProcedure(window, msg, wParam, lParam uintptr) uintptr {
 		flushMenuTheme() // light or dark mode (or the accent colour) may have changed
 		app.updateTrayIcon()
 	case wmDestroy:
+		if app != nil {
+			app.saveStripSize()
+		}
 		procPostQuitMessage.Call(0)
 		return 0
 	}
@@ -334,7 +351,9 @@ func (a *application) open() {
 	a.frames, a.openedAt = 0, time.Now()
 	a.openingFrames, a.measuringOpening = a.openingFrames[:0], debugFile != nil
 	if a.capturer == nil {
-		a.capturer = startCapturer(a.window, a.settings.Radius, 1, !a.overlay.excluded)
+		var cursor point
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&cursor)))
+		a.capturer = startCapturer(a.window, a.settings.Radius, a.stripOn(cursor), 1, !a.overlay.excluded)
 	}
 	a.capturer.animating.Store(true)
 	a.setLensOpen(true)
@@ -346,6 +365,7 @@ func (a *application) close() {
 		return
 	}
 	a.state.Close(a.now())
+	a.saveStripSize()
 	a.setLensOpen(false)
 	a.updateTrayIcon()
 	a.closingFrames = a.closingFrames[:0]
@@ -361,6 +381,59 @@ func (a *application) setLensOpen(open bool) {
 	if a.watcher != nil {
 		a.watcher.lensOpen.Store(open)
 		a.watcher.holdForGap()
+	}
+}
+
+// stripOn is the strip on the monitor `cursor` is on, or nil when the lens is the circle.
+func (a *application) stripOn(cursor point) *stripGlass {
+	if !a.settings.Strip {
+		return nil
+	}
+	monitor := screenArea(cursor)
+	halfWidth, halfHeight := lens.StripHalf(a.settings.StripWidth, a.settings.StripHeight, monitorScale(cursor), float64(monitor.Right-monitor.Left), float64(monitor.Bottom-monitor.Top))
+	return &stripGlass{halfWidth, halfHeight}
+}
+
+// How much one press of a resize key changes the strip, in DIPs.
+const (
+	stripStepWidth  = 100
+	stripStepHeight = 50
+)
+
+// resizeStrip changes the strip's size while it's open. A held key repeats, so the size is saved once,
+// by saveStripSize, when the lens closes.
+func (a *application) resizeStrip(width, height float64) {
+	if !a.settings.Strip || !a.state.IsOpen() {
+		return
+	}
+	var cursor point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&cursor)))
+	monitor, scale := screenArea(cursor), monitorScale(cursor)
+	a.settings.StripWidth = lens.StripResize(a.settings.StripWidth, width, settings.StripWidthMin, settings.StripWidthMax, float64(monitor.Right-monitor.Left)/scale)
+	a.settings.StripHeight = lens.StripResize(a.settings.StripHeight, height, settings.StripHeightMin, settings.StripHeightMax, float64(monitor.Bottom-monitor.Top)/scale)
+	a.stripResized = true
+	a.redraw()
+}
+
+// saveStripSize keeps a size changed with the keys for next time.
+func (a *application) saveStripSize() {
+	if a.stripResized {
+		a.save()
+	}
+}
+
+// setStrip switches between the rectangular lens and the circle.
+func (a *application) setStrip(on bool) {
+	a.settings.Strip = on
+	a.save()
+	a.reregisterKeys() // the resize keys are the strip's
+	a.redraw()
+}
+
+// redraw draws the open lens again, though neither the pointer nor the screen changed.
+func (a *application) redraw() {
+	if a.state.IsVisible() {
+		a.drawFrame()
 	}
 }
 
@@ -394,6 +467,10 @@ func (a *application) drawFrame() {
 	if capture == nil {
 		return
 	}
+	// The pointer has just gone to another monitor: the lens waits for a capture of that one.
+	if monitor := screenArea(cursor); !a.capturer.once && (capture.Left < int(monitor.Left) || capture.Left >= int(monitor.Right) || capture.Top < int(monitor.Top) || capture.Top >= int(monitor.Bottom)) {
+		return
+	}
 	// The glass goes over the newest capture, which may be a frame behind the pointer.
 	capture.PointerX, capture.PointerY = float64(cursor.X)+0.5, float64(cursor.Y)+0.5
 	theme := render.Light
@@ -405,12 +482,25 @@ func (a *application) drawFrame() {
 		a.state.StartClock(a.now())
 		frame = a.state.Frame(a.now())
 	}
-	a.overlay.draw(capture, frame, a.settings.Radius, theme, a.dark, a.state.Target(), a.shortcut.String(), a.settings.ConvexRim)
+	strip := a.stripOn(cursor)
+	a.capturer.strip.Store(strip)
+	animating := a.state.Animating()
+	// While the zoom is steady, moving or not, the glass shows a sharper picture of the capture (render.Capture.Magnify), which the capturer
+	// makes with each capture; only the one the zoom came to rest on is still without. Not for a still, which
+	// is the whole monitor: that would take long, and a lot of memory.
+	sharpZoom := 0.0
+	if !a.capturer.once && frame.GlassScale == 1 && frame.Blur == 0 && frame.Zoom > 1 && frame.Zoom == a.state.Target() {
+		sharpZoom = frame.Zoom
+		if !capture.MagnifiedFor(sharpZoom) {
+			capture.Magnify(sharpZoom)
+		}
+	}
+	a.capturer.sharpZoom.Store(math.Float64bits(sharpZoom))
+	a.overlay.draw(capture, screenArea(cursor), frame, a.settings.Radius, strip, theme, a.dark, a.state.Target(), a.shortcut.String(), a.settings.ConvexRim)
 	// While the zoom is rising (opening, zooming in) the capture covers what is needed; while it falls
 	// (closing, zooming out) capture what the lowest zoom will need, once, so no capture competes with
 	// the animation for time.
 	// While moving fast, capture for the zoom it eases out to, before it gets there.
-	animating := a.state.Animating()
 	captureZoom := frame.Zoom
 	if animating {
 		captureZoom = math.Min(frame.Zoom, a.state.Target())
@@ -488,6 +578,7 @@ func (a *application) stopWatching() {
 }
 
 func (a *application) save() {
+	a.stripResized = false
 	if a.settingsPath != "" {
 		_ = settings.Save(a.settingsPath, a.settings)
 	}

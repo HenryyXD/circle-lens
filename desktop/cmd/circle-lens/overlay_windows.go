@@ -26,6 +26,11 @@ type overlay struct {
 	blended  bool // painted with BitBlt and blended by DWM, not UpdateLayeredWindow (Windows 10)
 	shown    bool
 	canvas   *dib
+	// A blended overlay covers the whole monitor and only the lens in it moves (putBlended): screen is what
+	// the window shows, area the monitor, and drawn where the lens is, in the window.
+	screen   *dib
+	area     rect
+	drawn    rect
 	label    *render.Image
 	labelKey string
 	renderer render.Renderer
@@ -41,6 +46,8 @@ func newOverlay(module uintptr) (*overlay, bool) {
 	if window == 0 {
 		return nil, false
 	}
+	// Covering a monitor doesn't make it a full-screen app, for which Windows would lower the taskbar.
+	procSetProp.Call(window, uintptr(unsafe.Pointer(wide("NonRudeHWND"))), 1)
 	o := &overlay{window: window}
 	ok, _, _ := procSetWindowDisplayAff.Call(window, wdaExcludeFromCapture)
 	if o.excluded = ok != 0; !o.excluded {
@@ -83,32 +90,40 @@ func (o *overlay) extendFrame(margin int32) int32 {
 	return int32(result)
 }
 
-// draw composes one frame around the capture's pointer and puts it on screen.
-func (o *overlay) draw(capture *render.Capture, frame lens.Frame, radiusDip float64, theme render.Theme, dark bool, zoom float64, closeHint string, convexRim bool) {
+// draw composes one frame around the capture's pointer and puts it on screen, all of the glass on `monitor`.
+func (o *overlay) draw(capture *render.Capture, monitor rect, frame lens.Frame, radiusDip float64, strip *stripGlass, theme render.Theme, dark bool, zoom float64, closeHint string, convexRim bool) {
 	scale := capture.Scale
 	radius := math.Round(radiusDip * scale)
-	side := render.Side(radius, scale)
-	if o.canvas == nil || o.canvas.Width != side {
+	scene := render.Scene{Frame: frame, Radius: radius, Theme: theme, Label: o.labelFor(zoom, closeHint, scale, dark, theme), EdgeRamp: convexRim}
+	if strip != nil {
+		radius = math.Round(lens.StripCorner * scale)
+		scene.Radius, scene.StraightX, scene.StraightY = radius, strip.halfWidth-radius, strip.halfHeight-radius
+	}
+	centreX, centreY := lens.GlassPlace(capture.PointerX, capture.PointerY, radius, scene.StraightX, scene.StraightY,
+		float64(monitor.Left), float64(monitor.Top), float64(monitor.Right), float64(monitor.Bottom))
+	scene.OffsetX, scene.OffsetY = capture.PointerX-centreX, capture.PointerY-centreY
+	width, height := render.Size(radius, scene.StraightX, scene.StraightY, scale)
+	if o.canvas == nil || o.canvas.Width != width || o.canvas.Height != height {
 		if o.canvas != nil {
 			o.canvas.Close()
 		}
 		var ok bool
-		if o.canvas, ok = newDIB(side, side); !ok {
+		if o.canvas, ok = newDIB(width, height); !ok {
 			o.canvas = nil
 			return
 		}
 	}
-	canvas := &render.Image{Pixels: o.canvas.Pixels, Width: side, Height: side}
-	o.renderer.Compose(canvas, capture, render.Scene{Frame: frame, Radius: radius, Theme: theme, Label: o.labelFor(zoom, closeHint, scale, dark, theme), EdgeRamp: convexRim})
+	canvas := &render.Image{Pixels: o.canvas.Pixels, Width: width, Height: height}
+	o.renderer.Compose(canvas, capture, scene)
 	saveFrame(canvas)
 
 	pad := float64(render.Pad(scale))
-	destination := point{int32(math.Floor(capture.PointerX - radius - pad)), int32(math.Floor(capture.PointerY - radius - pad))}
+	destination := point{int32(math.Floor(centreX - scene.StraightX - radius - pad)), int32(math.Floor(centreY - scene.StraightY - radius - pad))}
 	if o.blended {
-		o.putBlended(destination)
+		o.putBlended(destination, monitor)
 		return
 	}
-	dimensions := size{int32(side), int32(side)}
+	dimensions := size{int32(width), int32(height)}
 	origin := point{}
 	blend := blendFunction{SourceConstantAlpha: 255, AlphaFormat: acSrcAlpha}
 	procUpdateLayeredWindow.Call(o.window, 0, uintptr(unsafe.Pointer(&destination)), uintptr(unsafe.Pointer(&dimensions)), o.canvas.dc,
@@ -120,19 +135,65 @@ func (o *overlay) draw(capture *render.Capture, frame lens.Frame, radiusDip floa
 	}
 }
 
-// putBlended puts the canvas on screen in a blended overlay. The window is empty until it's painted.
-func (o *overlay) putBlended(at point) {
-	flags := uintptr(swpNoActivate | swpNoRedraw)
-	if o.shown {
-		flags |= swpNoZOrder
-	} else {
-		flags |= swpShowWindow
-		o.extendFrame(-1) // again at each opening, in case DWM restarted since the last
+// putBlended puts the canvas on screen in a blended overlay. Moving a window and painting it reach the screen
+// in different refreshes, which made a moving lens shake. So the window stays still, over the whole monitor,
+// and one copy both clears the lens where it was and paints it where it is.
+func (o *overlay) putBlended(at point, monitor rect) {
+	width, height := int(monitor.Right-monitor.Left), int(monitor.Bottom-monitor.Top)
+	if o.screen == nil || o.screen.Width != width || o.screen.Height != height {
+		if o.screen != nil {
+			o.screen.Close()
+		}
+		var ok bool
+		if o.screen, ok = newDIB(width, height); !ok {
+			o.screen = nil
+			return
+		}
+		o.drawn = rect{}
 	}
-	procSetWindowPos.Call(o.window, hwndTopmost, uintptr(at.X), uintptr(at.Y), uintptr(o.canvas.Width), uintptr(o.canvas.Height), flags)
-	o.shown = true
+	lens := rect{at.X - monitor.Left, at.Y - monitor.Top, at.X - monitor.Left + int32(o.canvas.Width), at.Y - monitor.Top + int32(o.canvas.Height)}
+	next := rect{max(0, lens.Left), max(0, lens.Top), min(int32(width), lens.Right), min(int32(height), lens.Bottom)}
+	if next.Left >= next.Right || next.Top >= next.Bottom {
+		next = rect{}
+	}
+	row := func(y, left, right int32) []byte {
+		return o.screen.Pixels[(int(y)*width+int(left))*4 : (int(y)*width+int(right))*4]
+	}
+	for y := o.drawn.Top; y < o.drawn.Bottom; y++ {
+		if y < next.Top || y >= next.Bottom || next.Left >= o.drawn.Right || next.Right <= o.drawn.Left {
+			clear(row(y, o.drawn.Left, o.drawn.Right))
+			continue
+		}
+		if o.drawn.Left < next.Left {
+			clear(row(y, o.drawn.Left, next.Left))
+		}
+		if o.drawn.Right > next.Right {
+			clear(row(y, next.Right, o.drawn.Right))
+		}
+	}
+	for y := next.Top; y < next.Bottom; y++ {
+		copy(row(y, next.Left, next.Right), o.canvas.Pixels[(int(y-lens.Top)*o.canvas.Width+int(next.Left-lens.Left))*4:])
+	}
+	paint := next
+	if o.drawn != (rect{}) && next != (rect{}) {
+		paint = rect{min(next.Left, o.drawn.Left), min(next.Top, o.drawn.Top), max(next.Right, o.drawn.Right), max(next.Bottom, o.drawn.Bottom)}
+	} else if next == (rect{}) {
+		paint = o.drawn
+	}
+	o.drawn = next
+
+	if !o.shown || o.area != monitor {
+		if o.shown {
+			o.empty() // or the lens would show for a moment where it was, on the other monitor
+		} else {
+			o.extendFrame(-1) // again at each opening, in case DWM restarted since the last
+		}
+		procSetWindowPos.Call(o.window, hwndTopmost, uintptr(monitor.Left), uintptr(monitor.Top), uintptr(width), uintptr(height), swpNoActivate|swpNoRedraw|swpShowWindow)
+		o.shown, o.area = true, monitor
+		paint = rect{0, 0, int32(width), int32(height)}
+	}
 	window, _, _ := procGetDC.Call(o.window)
-	procBitBlt.Call(window, 0, 0, uintptr(o.canvas.Width), uintptr(o.canvas.Height), o.canvas.dc, 0, 0, srcCopy)
+	procBitBlt.Call(window, uintptr(paint.Left), uintptr(paint.Top), uintptr(paint.Right-paint.Left), uintptr(paint.Bottom-paint.Top), o.screen.dc, uintptr(paint.Left), uintptr(paint.Top), srcCopy)
 	procReleaseDC.Call(o.window, window)
 }
 
@@ -158,6 +219,10 @@ func (o *overlay) release() {
 	if o.canvas != nil {
 		o.canvas.Close()
 		o.canvas = nil
+	}
+	if o.screen != nil {
+		o.screen.Close()
+		o.screen, o.drawn = nil, rect{}
 	}
 	o.label, o.labelKey = nil, ""
 	o.renderer = render.Renderer{}

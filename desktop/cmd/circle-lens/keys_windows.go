@@ -54,7 +54,7 @@ func (a *application) registerKeys(on bool) {
 		return
 	}
 	a.keysRegistered = on
-	for _, id := range []uintptr{hotkeyIn, hotkeyOut, hotkeyPadIn, hotkeyPadOut, hotkeyClose} {
+	for _, id := range []uintptr{hotkeyIn, hotkeyOut, hotkeyPadIn, hotkeyPadOut, hotkeyClose, hotkeyWider, hotkeyNarrower, hotkeyTaller, hotkeyShorter} {
 		procUnregisterHotKey.Call(a.window, id)
 	}
 	if !on {
@@ -69,7 +69,7 @@ func (a *application) registerKeys(on bool) {
 			return
 		}
 		code, _ := shortcut.KeyCode(s.Key)
-		// Zoom keys repeat while held; closing doesn't need to.
+		// Zoom and resize keys repeat while held; closing doesn't need to.
 		modifiers := hotkeyModifiers(s)
 		if id != hotkeyClose {
 			modifiers &^= modNoRepeat
@@ -85,6 +85,22 @@ func (a *application) registerKeys(on bool) {
 		register(hotkeyPadOut, "Ctrl+Num-")
 	}
 	register(hotkeyClose, a.settings.CloseKey)
+	if a.settings.Strip { // last, so a key that was chosen wins
+		for _, key := range stripKeys {
+			register(key.id, key.text)
+		}
+	}
+}
+
+// stripKeys resize the rectangular lens while it's open.
+var stripKeys = []struct {
+	id   uintptr
+	text string
+}{
+	{hotkeyWider, "Alt+Shift+Right"},
+	{hotkeyNarrower, "Alt+Shift+Left"},
+	{hotkeyTaller, "Alt+Shift+Up"},
+	{hotkeyShorter, "Alt+Shift+Down"},
 }
 
 // reregisterKeys puts changed keys in place now if the lens is open.
@@ -126,6 +142,12 @@ func (a *application) setKeyWhileOpen(target, text string) {
 	if chosen.String() == a.settings.OnOffKey {
 		a.noteShortcut(chosen.String() + " already turns Circle Lens on and off")
 		return
+	}
+	for _, resize := range stripKeys {
+		if a.settings.Strip && resize.text == chosen.String() {
+			a.noteShortcut(chosen.String() + " already resizes the rectangular lens")
+			return
+		}
 	}
 	for _, other := range a.keysWhileOpen() {
 		if other.target != target && *other.setting == chosen.String() {

@@ -4,8 +4,8 @@ package main
 
 // Updates for the installed app, from the project's GitHub releases.
 //
-//   - With "Update automatically" on (the default), it asks GitHub about the latest release a minute and
-//     a half after starting and then once a day. A newer version is downloaded into the install
+//   - With "Update automatically" on (off by default in this fork, whose releases are the original's),
+//     it asks GitHub about the latest release a minute and a half after starting and then once a day. A newer version is downloaded into the install
 //     folder's updates\ folder and checked against the size and SHA-256 digest GitHub publishes for it
 //     (internal/update). It's installed once the lens is closed and the panel isn't open: the new setup
 //     runs with -install -update, takes over from this copy through the usual hand-over, and starts the
@@ -219,7 +219,7 @@ func (a *application) checked(release update.Release, err error) {
 		if a.settings.AutoUpdate {
 			a.downloadUpdate()
 		} else if u.requested {
-			a.notifyUnlessShown("Circle Lens "+release.Version+" is available", "Click here to update. You have "+version+".", "update")
+			a.notifyUnlessShown("Circle Lens "+release.Version+" is available", "Click here to install it. It is the original app, without this fork's rectangular lens.", "update")
 		}
 	}
 	a.flyout.refresh()
@@ -350,7 +350,7 @@ func (a *application) updateLabel() (string, bool) {
 	case updateCurrent:
 		return "Up to date · Check again", true
 	case updateAvailable:
-		return "Update to " + u.release.Version, true
+		return "Install original " + u.release.Version, true
 	case updateDownloading:
 		return "Downloading " + u.release.Version + "…", false
 	case updateReady:

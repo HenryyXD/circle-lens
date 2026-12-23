@@ -23,7 +23,7 @@ import (
 
 const (
 	flyoutWidth  = 300 // DIPs, the panel without its shadow
-	flyoutHeight = 555 // without the update switch; with it, flyoutRow more
+	flyoutHeight = 583 // without the update switch; with it, flyoutRow more
 	flyoutRow    = 28
 	flyoutPad    = 12
 	flyoutShadow = 24 // room around the panel for its shadow
@@ -321,10 +321,19 @@ func (f *flyout) layout() {
 		}
 	}
 	chips("Zoom", "zoom", zooms, chosenZoom, 34, func(i int) { a.runCommand(commandZoom + i) })
+	chosenShape := 0
+	if a.settings.Strip {
+		chosenShape = 1
+	}
+	chips("Shape", "shape", []string{"Circle", "Rectangle"}, chosenShape, 68, func(i int) { a.runCommand(commandCircle + i) })
 	chosenSize := 0
-	for i, choice := range sizeChoices {
-		if choice.radius == a.settings.Radius {
-			chosenSize = i
+	if a.settings.Strip {
+		chosenSize = stripChoiceOf(a.settings)
+	} else {
+		for i, choice := range sizeChoices {
+			if choice.radius == a.settings.Radius {
+				chosenSize = i
+			}
 		}
 	}
 	chips("Size", "size", []string{"S", "M", "L", "XL"}, chosenSize, 34, func(i int) { a.runCommand(commandSize + i) })
@@ -393,7 +402,7 @@ func (f *flyout) layout() {
 		command   int
 	}{
 		{"fast", "Zoom out when moving fast", a.settings.ZoomOutWhenFast, commandFast},
-		{"rim", "Convex rim", a.settings.ConvexRim, commandRim},
+		{"rim", "Convex rim (circle only)", a.settings.ConvexRim, commandRim},
 		{"startup", "Start with Windows", startsWithWindows(), commandStartup},
 	}
 	if updatesSupported() {
@@ -401,7 +410,7 @@ func (f *flyout) layout() {
 			id, label string
 			on        bool
 			command   int
-		}{"autoupdate", "Update automatically", a.settings.AutoUpdate, commandAutoUpdate})
+		}{"autoupdate", "Update automatically (original app)", a.settings.AutoUpdate, commandAutoUpdate})
 	}
 	for _, toggle := range toggles {
 		command := toggle.command
@@ -558,8 +567,12 @@ func (f *flyout) render() {
 
 	// The keyboard focus ring: around the focused control (a picker's chosen chip).
 	if f.focus >= 0 {
+		chosen := false // or the first chip, when none is (a size set with the keys)
 		for _, c := range f.controls {
-			if c.stop == f.focus && (c.kind != kindSegment || c.on) {
+			chosen = chosen || (c.stop == f.focus && c.on)
+		}
+		for _, c := range f.controls {
+			if c.stop == f.focus && (c.kind != kindSegment || c.on || !chosen) {
 				radius := s(7)
 				switch c.kind {
 				case kindButton:

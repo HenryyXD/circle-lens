@@ -162,7 +162,7 @@ func runRemoveWindow() {
 }
 
 func newSetupWindow() *setupWindow {
-	return &setupWindow{painter: newPainter(), startup: true, updates: true, focus: -1, result: func() bool { return true }}
+	return &setupWindow{painter: newPainter(), startup: true, updates: false, focus: -1, result: func() bool { return true }}
 }
 
 func (w *setupWindow) run() bool {
