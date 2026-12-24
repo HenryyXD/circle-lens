@@ -23,7 +23,7 @@ import (
 
 const (
 	flyoutWidth  = 300 // DIPs, the panel without its shadow
-	flyoutHeight = 583 // without the update switch; with it, flyoutRow more
+	flyoutHeight = 639 // without the update switch; with it, flyoutRow more
 	flyoutRow    = 28
 	flyoutPad    = 12
 	flyoutShadow = 24 // room around the panel for its shadow
@@ -345,6 +345,19 @@ func (f *flyout) layout() {
 		}
 	}
 	chips("Wait", "gap", gaps, chosenGap, 38, func(i int) { a.runCommand(commandGap + i) })
+	sides, chosenSide := make([]string, len(mouseChoices)), 0
+	for i, choice := range mouseChoices {
+		sides[i] = choice.chip
+		if choice.button == a.settings.MouseButton {
+			chosenSide = i
+		}
+	}
+	chips("Mouse button", "mouse", sides, chosenSide, 38, func(i int) { a.runCommand(commandMouse + i) })
+	levels := make([]string, len(sharpnessChoices))
+	for i, choice := range sharpnessChoices {
+		levels[i] = choice.label
+	}
+	chips("Sharpness", "sharpness", levels, sharpnessChoiceOf(a.settings), 48, func(i int) { a.runCommand(commandSharp + i) })
 	y += s(10)
 	f.dividers = append(f.dividers, y)
 	y += s(10)

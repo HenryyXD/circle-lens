@@ -7,7 +7,7 @@ import (
 
 func TestParseKeepsKnownKeysInRange(t *testing.T) {
 	got := Parse([]byte(`{"enabled": false, "loops": 2.3, "zoom": 9, "radius": 12, "stripWidth": 9000, "stripHeight": 1, "shortcut": "Shift+Z", "extra": "ignored"}`))
-	want := Settings{Enabled: false, Loops: 2.5, Zoom: ZoomMax, Radius: RadiusMin, Strip: true, StripWidth: StripWidthMax, StripHeight: StripHeightMin, Gap: 1.5, ZoomOutWhenFast: false, ConvexRim: true, Shortcut: "Shift twice",
+	want := Settings{Enabled: false, Loops: 2.5, Zoom: ZoomMax, Radius: RadiusMin, Strip: true, StripWidth: StripWidthMax, StripHeight: StripHeightMin, Gap: 1.5, ZoomOutWhenFast: false, ConvexRim: true, Shortcut: "Shift twice", MouseButton: 5, Sharpness: "soft",
 		ZoomInKeys: "Ctrl+=", ZoomOutKeys: "Ctrl+-"}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -24,7 +24,7 @@ func TestParseFallsBackToDefaults(t *testing.T) {
 
 func TestSaveThenLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "settings.json")
-	want := Settings{Enabled: true, Loops: 1.5, Zoom: 2.5, Radius: 200, Strip: false, StripWidth: 900, StripHeight: 240, Gap: 2, ZoomOutWhenFast: true, ConvexRim: false, Shortcut: "Ctrl+Alt+Z", AutoUpdate: false, LastUpdateCheck: 1760184000,
+	want := Settings{Enabled: true, Loops: 1.5, Zoom: 2.5, Radius: 200, Strip: false, StripWidth: 900, StripHeight: 240, Gap: 2, ZoomOutWhenFast: true, ConvexRim: false, Shortcut: "Ctrl+Alt+Z", MouseButton: 4, Sharpness: "strong", AutoUpdate: false, LastUpdateCheck: 1760184000,
 		ZoomInKeys: "Ctrl+Up", ZoomOutKeys: "Ctrl+Down", CloseKey: "Esc", OnOffKey: "Ctrl+Alt+O"}
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
@@ -69,6 +69,22 @@ func TestOnOffKeyIsACombinationOrNone(t *testing.T) {
 	for saved, want := range map[string]string{"ctrl+alt+o": "Ctrl+Alt+O", "Shift twice": "", "O": "", "": ""} {
 		if got := Parse([]byte(`{"onOffKey": "` + saved + `"}`)).OnOffKey; got != want {
 			t.Errorf("%q gave %q, want %q", saved, got, want)
+		}
+	}
+}
+
+func TestMouseButtonIsASideButtonOrNone(t *testing.T) {
+	for saved, want := range map[string]int{`{}`: 5, `{"mouseButton": 0}`: 0, `{"mouseButton": 4}`: 4, `{"mouseButton": 5}`: 5, `{"mouseButton": 1}`: 5, `{"mouseButton": 4.5}`: 5} {
+		if got := Parse([]byte(saved)).MouseButton; got != want {
+			t.Errorf("%s gave %d, want %d", saved, got, want)
+		}
+	}
+}
+
+func TestSharpnessIsOneOfThree(t *testing.T) {
+	for saved, want := range map[string]string{`{}`: "soft", `{"sharpness": "off"}`: "off", `{"sharpness": "soft"}`: "soft", `{"sharpness": "strong"}`: "strong", `{"sharpness": "max"}`: "soft", `{"sharpness": ""}`: "soft"} {
+		if got := Parse([]byte(saved)).Sharpness; got != want {
+			t.Errorf("%s gave %q, want %q", saved, got, want)
 		}
 	}
 }

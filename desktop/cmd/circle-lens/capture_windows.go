@@ -52,6 +52,8 @@ type capturer struct {
 	strip atomic.Pointer[stripGlass]
 	// sharpZoom: the zoom to magnify each capture for before it's delivered, or 0 while the zoom moves.
 	sharpZoom atomic.Uint64
+	// sharpen: how much to sharpen that picture (render.Enlargement).
+	sharpen atomic.Int32
 	// animating: the UI wants a frame every refresh (opening, closing, a zoom glide), changed or not.
 	animating atomic.Bool
 	// once: capture a single still and keep drawing it (when Windows cannot leave our window out of
@@ -70,17 +72,27 @@ type capturer struct {
 	readyIsFresh bool
 	// last is the newest capture, packed, to tell whether the screen changed.
 	last []byte
+	// sharp is how the newest capture was magnified. Only the capturing thread uses it.
+	sharp sharpness
+}
+
+// sharpness is the zoom a capture is magnified for (0: it isn't) and how much it is sharpened.
+type sharpness struct {
+	zoom   float64
+	amount int
 }
 
 // stripGlass is half the size of the strip (the rectangular lens) on screen, in pixels.
 type stripGlass struct{ halfWidth, halfHeight float64 }
 
-func startCapturer(window uintptr, radiusDip float64, strip *stripGlass, zoom float64, once bool) *capturer {
+func startCapturer(window uintptr, radiusDip float64, strip *stripGlass, zoom float64, sharpen int, once bool) *capturer {
 	c := &capturer{window: window, once: once, wanted: make(chan struct{}, 1),
 		back: &render.Capture{}, ready: &render.Capture{}, front: &render.Capture{}}
 	c.radiusDip.Store(math.Float64bits(radiusDip))
 	c.strip.Store(strip)
 	c.zoom.Store(math.Float64bits(zoom))
+	c.sharpen.Store(int32(sharpen))
+	retryGraphics()
 	c.running.Store(true)
 	c.done.Add(1)
 	go c.tickLoop()
@@ -162,6 +174,9 @@ func (c *capturer) captureLoop() {
 		if surface != nil {
 			surface.Close()
 		}
+		if card := graphicsReady.Load(); card != nil {
+			card.releasePictures()
+		}
 	}()
 	var (
 		captured                 bool
@@ -217,7 +232,9 @@ func (c *capturer) captureLoop() {
 		if changing {
 			every = liveEvery
 		}
-		if covered && started.Sub(lastCapture) < every {
+		// The zoom came to rest, or the sharpness was changed: the picture is made again, changed or not.
+		unsharp := c.unsharp()
+		if covered && !unsharp && started.Sub(lastCapture) < every {
 			continue
 		}
 
@@ -253,7 +270,7 @@ func (c *capturer) captureLoop() {
 		}
 		changed := c.remember(surface, width, height)
 		changing = changed && !moved
-		if moved || changed {
+		if moved || changed || unsharp {
 			c.publish(surface, left, top, width, height, scale)
 		}
 	}
@@ -280,6 +297,38 @@ func (c *capturer) remember(surface *dib, width, height int) bool {
 	return changed
 }
 
+// sharpness is what the UI thread wants now.
+func (c *capturer) sharpness() sharpness {
+	return sharpness{math.Float64frombits(c.sharpZoom.Load()), int(c.sharpen.Load())}
+}
+
+// unsharp says whether the newest capture isn't magnified the way the UI thread wants now.
+func (c *capturer) unsharp() bool {
+	wanted := c.sharpness()
+	return wanted.zoom > 0 && wanted != c.sharp
+}
+
+// magnify makes the sharp picture of a capture, on the graphics card if there is one.
+func magnify(capture *render.Capture, how sharpness) {
+	started, card := time.Now(), graphicsCard()
+	var err error
+	if card != nil {
+		err = capture.Magnify(how.zoom, how.amount, card)
+	} else {
+		capture.Magnify(how.zoom, how.amount, nil)
+	}
+	if err != nil {
+		loseGraphics(err)
+	}
+	if debugFile != nil {
+		where := "the processor"
+		if card != nil && err == nil {
+			where = "the graphics card"
+		}
+		debugLog("magnified %dx%d at %.2f in %.1f ms on %s", capture.Width, capture.Height, how.zoom, float64(time.Since(started).Microseconds())/1000, where)
+	}
+}
+
 // publish copies the captured rows into the back buffer and swaps it in as the newest capture.
 func (c *capturer) publish(surface *dib, left, top, width, height int, scale float64) {
 	back := c.back
@@ -292,8 +341,8 @@ func (c *capturer) publish(surface *dib, left, top, width, height int, scale flo
 		copy(back.Pixels[y*width*4:(y+1)*width*4], surface.Pixels[y*surface.Width*4:])
 	}
 	back.Reset(render.Image{Pixels: back.Pixels, Width: width, Height: height}, left, top, scale)
-	if zoom := math.Float64frombits(c.sharpZoom.Load()); zoom > 0 {
-		back.Magnify(zoom) // here, so it doesn't hold up a frame
+	if c.sharp = c.sharpness(); c.sharp.zoom > 0 {
+		magnify(back, c.sharp) // here, so it doesn't hold up a frame
 	}
 
 	c.mutex.Lock()

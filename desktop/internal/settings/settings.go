@@ -26,6 +26,13 @@ const (
 	StripHeightMax = 800
 )
 
+// The choices for Settings.Sharpness.
+const (
+	SharpnessOff    = "off"
+	SharpnessSoft   = "soft"
+	SharpnessStrong = "strong"
+)
+
 // Settings are what the tray menu changes.
 type Settings struct {
 	// Enabled turns Circle Lens on: off, neither the circle gesture nor the shortcut opens the lens.
@@ -56,6 +63,12 @@ type Settings struct {
 	CloseKey string `json:"closeKey"`
 	// OnOffKey turns Circle Lens on and off (Enabled) from anywhere: a key combination, or "" for none.
 	OnOffKey string `json:"onOffKey"`
+	// MouseButton is the mouse's side button that, held, zooms with the wheel and opens or closes the lens
+	// with a left click: 4 (Back), 5 (Forward), or 0 for none (this fork only; Windows only).
+	MouseButton int `json:"mouseButton"`
+	// Sharpness is how much the enlarged picture is sharpened: SharpnessOff, SharpnessSoft or SharpnessStrong
+	// (this fork only; Windows only).
+	Sharpness string `json:"sharpness"`
 	// DeclinedInstall is set when someone chose to just run it rather than install it.
 	DeclinedInstall bool `json:"declinedInstall"`
 	// Welcomed is set once the first-run notification has been shown.
@@ -67,10 +80,10 @@ type Settings struct {
 	LastUpdateCheck int64 `json:"lastUpdateCheck"`
 }
 
-// Defaults match the browser extension and BoundStretch's reading lens, except for this fork's three: the
-// lens opens as a strip, keeps its zoom when the pointer moves fast, and it doesn't update by itself (an update
-// would be the original Circle Lens).
-var Defaults = Settings{Enabled: true, Loops: 2, Zoom: 1.8, Radius: 150, Strip: true, StripWidth: 1400, StripHeight: 350, Gap: 1.5, ZoomOutWhenFast: false, ConvexRim: true, Shortcut: shortcut.Default, AutoUpdate: false,
+// Defaults match the browser extension and BoundStretch's reading lens, except for this fork's own: the
+// lens opens as a strip, keeps its zoom when the pointer moves fast, listens to the mouse's side button,
+// sharpens its picture a little, and doesn't update by itself (an update would be the original Circle Lens).
+var Defaults = Settings{Enabled: true, Loops: 2, Zoom: 1.8, Radius: 150, Strip: true, StripWidth: 1400, StripHeight: 350, Gap: 1.5, ZoomOutWhenFast: false, ConvexRim: true, Shortcut: shortcut.Default, MouseButton: 5, Sharpness: SharpnessSoft, AutoUpdate: false,
 	ZoomInKeys: shortcut.DefaultZoomIn, ZoomOutKeys: shortcut.DefaultZoomOut}
 
 const (
@@ -103,6 +116,8 @@ type raw struct {
 	Close    *string  `json:"closeKey"`
 	OnOff    *string  `json:"onOffKey"`
 	Checked  *int64   `json:"lastUpdateCheck"`
+	Mouse    *float64 `json:"mouseButton"`
+	Sharp    *string  `json:"sharpness"`
 }
 
 func within(value *float64, low, high float64) (float64, bool) {
@@ -173,6 +188,12 @@ func (r raw) clean() Settings {
 			out.OnOffKey = parsed.String()
 		}
 	}
+	if r.Mouse != nil && (*r.Mouse == 0 || *r.Mouse == 4 || *r.Mouse == 5) {
+		out.MouseButton = int(*r.Mouse)
+	}
+	if r.Sharp != nil && (*r.Sharp == SharpnessOff || *r.Sharp == SharpnessSoft || *r.Sharp == SharpnessStrong) {
+		out.Sharpness = *r.Sharp
+	}
 	if r.Checked != nil && *r.Checked > 0 {
 		out.LastUpdateCheck = *r.Checked
 	}
@@ -212,8 +233,9 @@ func Save(path string, value Settings) error {
 	enabled, welcomed, fast, rim, keys, declined := value.Enabled, value.Welcomed, value.ZoomOutWhenFast, value.ConvexRim, value.Shortcut, value.DeclinedInstall
 	update, checked, strip := value.AutoUpdate, value.LastUpdateCheck, value.Strip
 	zoomIn, zoomOut, closeKey, onOff := value.ZoomInKeys, value.ZoomOutKeys, value.CloseKey, value.OnOffKey
+	mouse, sharp := float64(value.MouseButton), value.Sharpness
 	cleaned := raw{Enabled: &enabled, Loops: &value.Loops, Zoom: &value.Zoom, Radius: &value.Radius, Strip: &strip, Width: &value.StripWidth, Height: &value.StripHeight, Gap: &value.Gap, Fast: &fast, Rim: &rim, Shortcut: &keys,
-		Welcomed: &welcomed, Declined: &declined, Update: &update, Checked: &checked, ZoomIn: &zoomIn, ZoomOut: &zoomOut, Close: &closeKey, OnOff: &onOff}.clean()
+		Welcomed: &welcomed, Declined: &declined, Update: &update, Checked: &checked, ZoomIn: &zoomIn, ZoomOut: &zoomOut, Close: &closeKey, OnOff: &onOff, Mouse: &mouse, Sharp: &sharp}.clean()
 	data, err := json.MarshalIndent(cleaned, "", "  ")
 	if err != nil {
 		return err

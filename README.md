@@ -182,7 +182,7 @@ To add it to a website, give your coding agent (Claude Code, Cursor, Copilot, Co
 This is the reading lens from BoundStretch, taken out on its own in three forms that share one gesture and one motion: the glass springs open from 55% while it fades in and unblurs, zoom steps glide, and closing reverses it.
 
 - **The gesture** counts how far the pointer path turns, and fires when the last turn closes on itself, is round, and is at least 64 px across. Sharp reversals, pauses over 250 ms and slow drawing start it over, so everyday mousing doesn't count. Against simulated hand-drawn circles and ordinary use, it recognises **99.8–100%** of circles with **no accidental opens** at the default two circles.
-- **The desktop app** draws the lens in software into one window that Windows leaves out of screen captures, so there's no GPU stack to load. Frames follow the display's refresh, the capture runs on its own thread, and nothing is captured or redrawn when nothing moved.
+- **The desktop app** draws the lens in software into one window that Windows leaves out of screen captures, so there's no GPU stack to load (this fork uses the graphics card on Windows, only to sharpen the enlarged picture). Frames follow the display's refresh, the capture runs on its own thread, and nothing is captured or redrawn when nothing moved.
 - **The website script** never screenshots: it shows a live copy of the page, so text stays sharp at every zoom.
 
 | Desktop app, measured on Windows 11 (4K, 120 Hz) | Memory | CPU |

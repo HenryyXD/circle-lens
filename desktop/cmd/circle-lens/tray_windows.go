@@ -45,6 +45,8 @@ const (
 	commandZoom     = 200
 	commandSize     = 300
 	commandGap      = 400
+	commandMouse    = 600
+	commandSharp    = 700
 )
 
 // followSystemTheme lets this app's menus follow Windows' light or dark app mode. Windows has no
@@ -341,6 +343,18 @@ func (a *application) showMenu() {
 		}
 		sub.item(commandRecordClose, "Record a close key…", 0)
 	})
+	m.submenu("Mouse side button", func(sub *menu) {
+		for i, choice := range mouseChoices {
+			sub.choice(commandMouse+i, choice.label, choice.button == a.settings.MouseButton)
+		}
+		sub.separator()
+		sub.item(0, "Hold it: wheel zooms, left click opens or closes", mfsDisabled)
+	})
+	m.submenu("Sharpness", func(sub *menu) {
+		for i, choice := range sharpnessChoices {
+			sub.choice(commandSharp+i, choice.label, i == sharpnessChoiceOf(a.settings))
+		}
+	})
 	m.item(commandFast, "Zoom out when moving fast", checkedIf(a.settings.ZoomOutWhenFast))
 	m.item(commandRim, "Convex rim (circle only)", checkedIf(a.settings.ConvexRim))
 	m.item(commandStartup, "Start with Windows", checkedIf(startsWithWindows()))
@@ -442,6 +456,12 @@ func (a *application) runCommand(command int) {
 		a.save()
 	case command >= commandShortcut && command < commandShortcut+len(shortcut.Presets):
 		a.chooseShortcut(shortcut.Presets[command-commandShortcut])
+	case command >= commandMouse && command < commandMouse+len(mouseChoices):
+		a.settings.MouseButton = mouseChoices[command-commandMouse].button
+		a.save()
+	case command >= commandSharp && command < commandSharp+len(sharpnessChoices):
+		a.settings.Sharpness = sharpnessChoices[command-commandSharp].value
+		a.save()
 	case command == commandStartup:
 		setStartsWithWindows(!startsWithWindows())
 	case command == commandQuit:

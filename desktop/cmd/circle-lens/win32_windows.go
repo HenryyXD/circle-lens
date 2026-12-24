@@ -62,6 +62,7 @@ var (
 	procGetCursorPos                = user32.NewProc("GetCursorPos")
 	procGetSystemMetrics            = user32.NewProc("GetSystemMetrics")
 	procGetAsyncKeyState            = user32.NewProc("GetAsyncKeyState")
+	procSendInput                   = user32.NewProc("SendInput")
 	procUpdateLayeredWindow         = user32.NewProc("UpdateLayeredWindow")
 	procSetWindowDisplayAff         = user32.NewProc("SetWindowDisplayAffinity")
 	procSetLayeredWindowAttributes  = user32.NewProc("SetLayeredWindowAttributes")
@@ -344,6 +345,23 @@ type windowClassEx struct {
 	MenuName   *uint16
 	ClassName  *uint16
 	IconSm     uintptr
+}
+
+const (
+	inputMouse      = 0
+	mouseEventXDown = 0x0080
+	mouseEventXUp   = 0x0100
+)
+
+// mouseInput is INPUT holding a MOUSEINPUT (its largest member, so the sizes match).
+type mouseInput struct {
+	Type      uint32
+	_         uint32
+	Dx, Dy    int32
+	MouseData uint32
+	Flags     uint32
+	Time      uint32
+	ExtraInfo uintptr
 }
 
 type mouseHookInfo struct {

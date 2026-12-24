@@ -11,7 +11,8 @@ The original here is version 1.2.3, which this fork is built from.
 | **Windows 10** (version 2004 and later) | a still picture, taken as the lens opens | live, as on Windows 11 |
 | **Shape** | circle | rectangle or circle; it starts as a rectangle |
 | **Resize while it's open** | no | <kbd>Alt</kbd> + <kbd>Shift</kbd> + arrow keys (rectangle only) |
-| **Enlarged text** | smoothed, so a little soft | sharper edges |
+| **Zoom, open and close with the mouse alone** | no | hold mouse 5 and turn the wheel, or left-click |
+| **Enlarged text** | smoothed, so a little soft | sharper edges, with three levels of sharpness |
 | **At the edge of a monitor** | the lens spills onto the next monitor | the lens stops at the edge |
 | **Zoom out when moving fast** | on | off (you can turn it on) |
 | **Automatic updates** | on | off, because an update would install the original |
@@ -30,13 +31,28 @@ A line of text leaves a circle at both sides after a few words. The rectangle ke
 - It stays centred on the pointer, and is never larger than the monitor.
 - It has no convex rim, so lines of text stay straight up to the edge.
 
+## With the mouse alone
+
+Hold the mouse's forward side button (mouse 5):
+
+- **and turn the wheel** to zoom in or out. Turning it up also opens the lens if it's closed.
+- **and left-click** to open or close the lens.
+
+The other apps get none of that: no scroll, no click, no Forward. Press and release the button on its own and it still goes Forward, only on the release instead of the press. If you hold it for 10 seconds without using it, the lens lets go: release it and press again.
+
+While this is on, an app that needs the button held down (a game, push-to-talk) doesn't see it. To use mouse 4 (Back) instead, or to turn it off, right-click the tray icon, then **Mouse side button**, or open the settings panel. Over a program running as administrator, Windows keeps the mouse from the lens, so the button does what it always did.
+
 ## Sharper text
 
-The lens enlarges what is already on the screen, so it can't add detail. The original's smoothing also softens the edges of the letters. This fork enlarges each capture with a sharper filter (Catmull-Rom, plus light sharpening that adds no halos), and moves the result by whole pixels so the letters don't shimmer.
+The lens enlarges what is already on the screen, so it can't add detail. The original's smoothing also softens the edges of the letters. This fork enlarges each capture with a sharper filter (Lanczos), sharpens it, and moves the result by whole pixels so the letters don't shimmer. No colour goes beyond those of the nearest original pixels, so the letters get no light or dark outline.
+
+Right-click the tray icon, then **Sharpness**, or open the settings panel: **Off**, **Soft** (the default) or **Strong**.
 
 ![The same words at 1.5× zoom, shown four times larger: soft with the original's filter, sharper with this fork's](media/fork-sharpness.png)
 
-The code is in [magnify.go](../desktop/internal/render/magnify.go).
+On Windows the graphics card does this (Direct3D 11), and the processor does if the card can't. It happens once for each capture, on its own thread, so frames don't wait for it. There is no AI, and nothing leaves the computer.
+
+The code is in [magnify.go](../desktop/internal/render/magnify.go) and [graphics_windows.go](../desktop/cmd/circle-lens/graphics_windows.go).
 
 ## Smoother movement
 

@@ -34,9 +34,12 @@ const (
 	toggleFromCommand  = 0
 	toggleFromGesture  = 1
 	toggleFromShortcut = 2
+	toggleFromMouse    = 3
 
 	// The keyboard hook finished recording a shortcut.
 	messageRecorded = wmApp + 7
+	// The side button is held and the wheel turned: wParam is the notches (+8 is messageUpdate).
+	messageMouseZoom = wmApp + 9
 
 	hotkeyToggle = 1
 	hotkeyIn     = 3
@@ -263,7 +266,7 @@ func windowProcedure(window, msg, wParam, lParam uintptr) uintptr {
 			debugLog("toggle ignored: Circle Lens is off")
 			return 0
 		}
-		debugLog("toggle from %s", map[uintptr]string{toggleFromGesture: "a drawn circle", toggleFromCommand: "-toggle or -open", toggleFromShortcut: "the shortcut"}[wParam])
+		debugLog("toggle from %s", map[uintptr]string{toggleFromGesture: "a drawn circle", toggleFromCommand: "-toggle or -open", toggleFromShortcut: "the shortcut", toggleFromMouse: "the mouse's side button"}[wParam])
 		app.toggle()
 		return 0
 	case messageFrame:
@@ -271,6 +274,9 @@ func windowProcedure(window, msg, wParam, lParam uintptr) uintptr {
 		return 0
 	case messageZoom:
 		app.zoomBy(float64(int32(wParam)) / 10)
+		return 0
+	case messageMouseZoom:
+		app.mouseZoom(int(int32(wParam)))
 		return 0
 	case messageQuit:
 		app.runCommand(commandQuit)
@@ -353,7 +359,7 @@ func (a *application) open() {
 	if a.capturer == nil {
 		var cursor point
 		procGetCursorPos.Call(uintptr(unsafe.Pointer(&cursor)))
-		a.capturer = startCapturer(a.window, a.settings.Radius, a.stripOn(cursor), 1, !a.overlay.excluded)
+		a.capturer = startCapturer(a.window, a.settings.Radius, a.stripOn(cursor), 1, a.sharpen(), !a.overlay.excluded)
 	}
 	a.capturer.animating.Store(true)
 	a.setLensOpen(true)
@@ -446,6 +452,21 @@ func (a *application) zoomBy(step float64) {
 	}
 }
 
+// mouseZoom is the wheel turned with the side button held: up opens a closed lens, and from there each
+// notch changes the zoom as Ctrl + wheel does.
+func (a *application) mouseZoom(steps int) {
+	if !a.settings.Enabled {
+		return
+	}
+	if !a.state.IsOpen() {
+		if steps > 0 {
+			a.open()
+		}
+		return
+	}
+	a.zoomBy(float64(steps) / 10)
+}
+
 // drawFrame draws the lens from the newest capture; once it has closed, it stops everything.
 func (a *application) drawFrame() {
 	if a.capturer == nil {
@@ -485,15 +506,13 @@ func (a *application) drawFrame() {
 	strip := a.stripOn(cursor)
 	a.capturer.strip.Store(strip)
 	animating := a.state.Animating()
-	// While the zoom is steady, moving or not, the glass shows a sharper picture of the capture (render.Capture.Magnify), which the capturer
-	// makes with each capture; only the one the zoom came to rest on is still without. Not for a still, which
-	// is the whole monitor: that would take long, and a lot of memory.
+	// While the zoom is steady, moving or not, the glass shows a sharper picture of the capture
+	// (render.Capture.Magnify), which the capturer makes with each capture. When the zoom comes to rest it
+	// takes a new one for that, and the frames until it's there are drawn from the plain capture. Not for a
+	// still, which is the whole monitor: that would take long, and a lot of memory.
 	sharpZoom := 0.0
 	if !a.capturer.once && frame.GlassScale == 1 && frame.Blur == 0 && frame.Zoom > 1 && frame.Zoom == a.state.Target() {
 		sharpZoom = frame.Zoom
-		if !capture.MagnifiedFor(sharpZoom) {
-			capture.Magnify(sharpZoom)
-		}
 	}
 	a.capturer.sharpZoom.Store(math.Float64bits(sharpZoom))
 	a.overlay.draw(capture, screenArea(cursor), frame, a.settings.Radius, strip, theme, a.dark, a.state.Target(), a.shortcut.String(), a.settings.ConvexRim)
@@ -559,15 +578,20 @@ func (a *application) applySettings() {
 		a.watcher.loops.Store(math.Float64bits(a.settings.Loops))
 		a.watcher.gap.Store(math.Float64bits(a.settings.Gap))
 		a.watcher.lensOpen.Store(a.state.IsOpen())
+		a.watcher.sideButton.Store(int32(a.settings.MouseButton))
 	} else {
 		a.stopWatching()
 	}
 	a.state.SetZoomOutWhenFast(a.settings.ZoomOutWhenFast)
 	if a.capturer != nil {
 		a.capturer.radiusDip.Store(math.Float64bits(a.settings.Radius))
+		a.capturer.sharpen.Store(int32(a.sharpen()))
 	}
 	a.updateTrayIcon()
 }
+
+// sharpen is how much to sharpen the enlarged picture (render.Enlargement).
+func (a *application) sharpen() int { return sharpnessChoices[sharpnessChoiceOf(a.settings)].amount }
 
 func (a *application) stopWatching() {
 	if a.watcher != nil {

@@ -54,7 +54,7 @@ Measured on Windows 11, 4K at 200% scaling, 120 Hz:
 | After closing | under 1 MB working set | the capture threads stop and the memory is handed back |
 
 How it gets there:
-- **No GPU stack.** The lens is drawn in software into one per-pixel-alpha window that Windows leaves out of screen captures, so no Direct3D is loaded.
+- **No GPU stack.** The lens is drawn in software into one per-pixel-alpha window that Windows leaves out of screen captures, so no Direct3D is loaded. (This fork loads Direct3D 11 on Windows, only to make the sharper picture of each capture; the lens is still drawn in software.)
 - **Frames follow the display.** A ticker thread waits for each refresh (`DwmFlush`), and a separate capture thread copies the screen around the pointer, so a slow copy never costs a frame.
 - **Most of each frame is cached.** The glass's border, shadows and highlight are drawn once and reused; each frame only resamples the magnified content (fixed-point bilinear, across up to 8 cores).
 - **Unchanged frames are skipped.** Nothing is captured or redrawn when nothing moved.

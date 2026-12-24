@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"circlelens/internal/render"
 	"circlelens/internal/settings"
 )
 
@@ -20,6 +21,16 @@ var (
 	}
 	zoomChoices = []float64{1.5, 1.8, 2, 2.5, 3, 4}
 	gapChoices  = []float64{1, 1.5, 2, 3}
+	// The mouse's side button that works the lens while held (Windows).
+	mouseChoices = []struct {
+		button      int
+		label, chip string
+	}{{0, "Off", "Off"}, {4, "Mouse 4 (Back)", "4"}, {5, "Mouse 5 (Forward)", "5"}}
+	// How much the enlarged picture is sharpened (Windows).
+	sharpnessChoices = []struct {
+		value, label string
+		amount       int
+	}{{settings.SharpnessOff, "Off", render.SharpenOff}, {settings.SharpnessSoft, "Soft", render.SharpenSoft}, {settings.SharpnessStrong, "Strong", render.SharpenStrong}}
 	sizeChoices = []struct {
 		radius float64
 		label  string
@@ -39,6 +50,16 @@ func stripChoiceOf(s settings.Settings) int {
 		}
 	}
 	return -1
+}
+
+// sharpnessChoiceOf is which of sharpnessChoices is chosen.
+func sharpnessChoiceOf(s settings.Settings) int {
+	for i, choice := range sharpnessChoices {
+		if choice.value == s.Sharpness {
+			return i
+		}
+	}
+	return 0
 }
 
 func loopsLabel(loops float64) string {
