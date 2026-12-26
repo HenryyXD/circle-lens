@@ -5,43 +5,49 @@ import (
 	"testing"
 )
 
-func TestGlassStaysOnThePointersMonitor(t *testing.T) {
-	for _, test := range []struct{ pointer, want float64 }{
-		{960.5, 960.5}, // on the pointer
-		{500, 500},     // just touching the edge
-		{0.5, 500},     // at the edge, the glass stops
-		{1919.5, 1420},
-	} {
-		if got := GlassCentre(test.pointer, 500, 0, 1920); got != test.want {
-			t.Errorf("pointer at %v: the glass is centred on %v, want %v", test.pointer, got, test.want)
+func TestGlassShowsTheEdgeBeforeThePointerIsThere(t *testing.T) {
+	for _, zoom := range []float64{1.2, 1.5, 2, 4} {
+		for _, monitor := range [][2]float64{{0, 2560}, {-1920, 0}} {
+			low, high := monitor[0], monitor[1]
+			const half = 175
+			// Touching an edge, and past it, the screen ends in the glass just where the monitor does.
+			for distance := 0.5; distance <= half; distance++ {
+				pointer := low + distance
+				if shown := GlassFocus(pointer, half, zoom, low, high) - distance/zoom; math.Abs(shown-low) > 1e-6 {
+					t.Fatalf("zoom %v, %v from the low edge %v: the glass shows %v there", zoom, distance, low, shown)
+				}
+				pointer = high - distance
+				if shown := GlassFocus(pointer, half, zoom, low, high) + distance/zoom; math.Abs(shown-high) > 1e-6 {
+					t.Fatalf("zoom %v, %v from the high edge %v: the glass shows %v there", zoom, distance, high, shown)
+				}
+			}
 		}
-	}
-	if got := GlassCentre(-1000, 500, -1920, 0); got != -1000 {
-		t.Errorf("on a monitor left of the main one: centred on %v, want -1000", got)
-	}
-	if got := GlassCentre(-1, 500, -1920, 0); got != -500 {
-		t.Errorf("at the right edge of a monitor left of the main one: centred on %v, want -500", got)
-	}
-	if got := GlassCentre(10, 1000, 0, 1920); got != 960 {
-		t.Errorf("a glass wider than the monitor: centred on %v, want its middle, 960", got)
 	}
 }
 
-// Whatever is in the corner of the screen can be brought into the glass.
-func TestPointerInACornerIsInsideTheGlass(t *testing.T) {
-	x, y := GlassPlace(0.5, 0.5, 200, 0, 0, 0, 0, 1920, 1080)
-	if distance := math.Hypot(x-0.5, y-0.5); distance > 176 {
-		t.Errorf("a circle of radius 200 leaves the corner %v from its centre", distance)
+func TestGlassShowsWhatIsUnderThePointerAwayFromTheEdges(t *testing.T) {
+	for _, pointer := range []float64{350, 960, 1570} {
+		if got := GlassFocus(pointer, 175, 2, 0, 1920); got != pointer {
+			t.Errorf("pointer at %v: the glass shows %v", pointer, got)
+		}
 	}
-	x, y = GlassPlace(1919.5, 1079.5, 24, 600, 150, 0, 0, 1920, 1080)
-	if cornerX, cornerY := 1919.5-x-600, 1079.5-y-150; math.Hypot(cornerX, cornerY) > 21.1 {
-		t.Errorf("a strip leaves the corner outside its rounded one: %v, %v", cornerX, cornerY)
+	if got := GlassFocus(10, 175, 1, 0, 1920); got != 10 {
+		t.Errorf("not enlarged, the glass shows %v, want 10", got)
 	}
-	// At one edge only, and where the corner isn't in the way, it stops at the edge.
-	if x, y = GlassPlace(0.5, 500, 200, 0, 0, 0, 0, 1920, 1080); x != 200 || y != 500 {
-		t.Errorf("at the left edge the circle is on %v, %v", x, y)
-	}
-	if x, y = GlassPlace(150, 150, 200, 0, 0, 0, 0, 1920, 1080); x != 200 || y != 200 {
-		t.Errorf("near the corner the circle is on %v, %v", x, y)
+}
+
+// The picture never jumps or goes backwards as the pointer crosses the monitor, however large the glass.
+func TestPictureFollowsThePointerSmoothly(t *testing.T) {
+	for _, half := range []float64{50, 300, 700, 1280, 2000} {
+		for _, zoom := range []float64{1, 1.5, 4} {
+			last := GlassFocus(0, half, zoom, 0, 2560)
+			for pointer := 1.0; pointer <= 2560; pointer++ {
+				next := GlassFocus(pointer, half, zoom, 0, 2560)
+				if step := next - last; step <= 0 || step > 2 {
+					t.Fatalf("half %v, zoom %v, pointer at %v: the picture moves by %v", half, zoom, pointer, step)
+				}
+				last = next
+			}
+		}
 	}
 }

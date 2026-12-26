@@ -90,7 +90,8 @@ func (o *overlay) extendFrame(margin int32) int32 {
 	return int32(result)
 }
 
-// draw composes one frame around the capture's pointer and puts it on screen, all of the glass on `monitor`.
+// draw composes one frame around the capture's pointer and puts it on screen, centred on the pointer.
+// Near an edge of `monitor` the glass shows more of what is towards it (lens.GlassFocus).
 func (o *overlay) draw(capture *render.Capture, monitor rect, frame lens.Frame, radiusDip float64, strip *stripGlass, theme render.Theme, dark bool, zoom float64, closeHint string, convexRim bool) {
 	scale := capture.Scale
 	radius := math.Round(radiusDip * scale)
@@ -99,9 +100,10 @@ func (o *overlay) draw(capture *render.Capture, monitor rect, frame lens.Frame, 
 		radius = math.Round(lens.StripCorner * scale)
 		scene.Radius, scene.StraightX, scene.StraightY = radius, strip.halfWidth-radius, strip.halfHeight-radius
 	}
-	centreX, centreY := lens.GlassPlace(capture.PointerX, capture.PointerY, radius, scene.StraightX, scene.StraightY,
-		float64(monitor.Left), float64(monitor.Top), float64(monitor.Right), float64(monitor.Bottom))
-	scene.OffsetX, scene.OffsetY = capture.PointerX-centreX, capture.PointerY-centreY
+	centreX, centreY := capture.PointerX, capture.PointerY
+	enlarged := math.Max(1, frame.Zoom)
+	scene.OffsetX = (centreX - lens.GlassFocus(centreX, radius+scene.StraightX, enlarged, float64(monitor.Left), float64(monitor.Right))) * enlarged
+	scene.OffsetY = (centreY - lens.GlassFocus(centreY, radius+scene.StraightY, enlarged, float64(monitor.Top), float64(monitor.Bottom))) * enlarged
 	width, height := render.Size(radius, scene.StraightX, scene.StraightY, scale)
 	if o.canvas == nil || o.canvas.Width != width || o.canvas.Height != height {
 		if o.canvas != nil {

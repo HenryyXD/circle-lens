@@ -199,9 +199,9 @@ func (c *capturer) captureLoop() {
 		scale := monitorScale(cursor)
 		radius := math.Float64frombits(c.radiusDip.Load()) * scale
 		zoom := math.Float64frombits(c.zoom.Load())
-		half, corner := stripGlass{radius, radius}, radius
+		half := stripGlass{radius, radius}
 		if strip := c.strip.Load(); strip != nil {
-			half, corner = *strip, math.Round(lens.StripCorner*scale)
+			half = *strip
 		}
 		var speedX, speedY float64
 		if elapsed := started.Sub(lastAt).Seconds(); !lastAt.IsZero() && elapsed > 0 {
@@ -209,21 +209,20 @@ func (c *capturer) captureLoop() {
 		}
 		last, lastAt = cursor, started
 
-		// What the glass shows (lens.GlassPlace), which is all on the pointer's monitor, and what it will
-		// show if the pointer goes on.
+		// What the glass shows (lens.GlassFocus), of the pointer's monitor only, and what it will show if
+		// the pointer goes on.
 		monitor := screenArea(cursor)
 		x, y := float64(cursor.X)+0.5, float64(cursor.Y)+0.5
-		centreX, centreY := lens.GlassPlace(x, y, corner, half.halfWidth-corner, half.halfHeight-corner,
-			float64(monitor.Left), float64(monitor.Top), float64(monitor.Right), float64(monitor.Bottom))
-		reach := func(pointer, centre, half, low, high, speed float64, within time.Duration, lead float64) (int, int) {
-			middle := pointer - (pointer-centre)/math.Max(1, zoom)
+		reach := func(pointer, half, low, high, speed float64, within time.Duration, lead float64) (int, int) {
 			source := render.SourceRadius(half, zoom, scale)
 			before, after := ahead(speed, within, aheadDip*scale)
-			return int(math.Max(low, math.Floor(middle-source-before-lead))), int(math.Min(high, math.Ceil(middle+source+after+lead)))
+			first := lens.GlassFocus(math.Max(low, pointer-before), half, zoom, low, high) - source - lead
+			last := lens.GlassFocus(math.Min(high, pointer+after), half, zoom, low, high) + source + lead
+			return int(math.Max(low, math.Floor(first))), int(math.Min(high, math.Ceil(last)))
 		}
 		area := func(within time.Duration, lead float64) (left, top, right, bottom int) {
-			left, right = reach(x, centreX, half.halfWidth, float64(monitor.Left), float64(monitor.Right), speedX, within, lead)
-			top, bottom = reach(y, centreY, half.halfHeight, float64(monitor.Top), float64(monitor.Bottom), speedY, within, lead)
+			left, right = reach(x, half.halfWidth, float64(monitor.Left), float64(monitor.Right), speedX, within, lead)
+			top, bottom = reach(y, half.halfHeight, float64(monitor.Top), float64(monitor.Bottom), speedY, within, lead)
 			return
 		}
 		needLeft, needTop, needRight, needBottom := area(aheadDue, 0)

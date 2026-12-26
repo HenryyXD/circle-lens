@@ -2,30 +2,28 @@ package lens
 
 import "math"
 
-// GlassPlace is where the centre of a glass goes on the pointer's monitor. radius is that of its round corners,
-// and straightX and straightY what it has between them (0 for a circle). It is GlassCentre along each axis,
-// but in a corner of the monitor a round glass that stopped at both edges would leave the pointer, and so the
-// corner, outside it: there it goes on past the edges until the pointer is well inside.
-func GlassPlace(x, y, radius, straightX, straightY, left, top, right, bottom float64) (centreX, centreY float64) {
-	centreX = GlassCentre(x, radius+straightX, left, right)
-	centreY = GlassCentre(y, radius+straightY, top, bottom)
-	offsetX, offsetY := x-centreX, y-centreY
-	cornerX, cornerY := math.Abs(offsetX)-straightX, math.Abs(offsetY)-straightY
-	distance := math.Hypot(cornerX, cornerY)
-	if most := radius * 7 / 8; cornerX > 0 && cornerY > 0 && distance > most {
-		centreX = x - math.Copysign(straightX+cornerX*most/distance, offsetX)
-		centreY = y - math.Copysign(straightY+cornerY*most/distance, offsetY)
+// GlassFocus is the point of the screen the middle of the glass shows, along one axis of the pointer's
+// monitor (from low to high). The glass itself is always centred on the pointer, even where that takes part
+// of it past an edge. half is half its size.
+//
+// Away from the edges it shows what is under the pointer. A glass that kept to that would show an edge only
+// once the pointer was on it. So near one the picture runs ahead of the pointer: by the time the glass
+// touches the edge, it shows the screen right up to it. From there on the picture stays still, anchored to
+// the edge, and the glass moves over it, until at the edge itself it shows what is under the pointer again.
+//
+// The picture catches up over as much again as the glass's half, so it never jumps. A glass over half as
+// long as the monitor hasn't the room for that on both sides: there the anchor starts a quarter of the
+// monitor from the edge instead.
+func GlassFocus(pointer, half, zoom, low, high float64) float64 {
+	anchored := math.Min(half, (high-low)/4)
+	ahead := func(distance float64) float64 {
+		if distance > anchored {
+			distance = math.Max(0, 2*anchored-distance)
+		}
+		return distance * (1 - 1/math.Max(1, zoom))
 	}
-	return centreX, centreY
-}
-
-// GlassCentre is where the glass's centre goes along one axis: on the pointer, but never so close to an
-// edge of the pointer's monitor (from low to high) that the glass would spill over it, onto the next
-// monitor. There the glass stops and the pointer goes on towards the edge inside it, the content still
-// enlarged about the pointer. A glass larger than the monitor sits in the middle of it.
-func GlassCentre(pointer, half, low, high float64) float64 {
-	if high-low <= 2*half {
-		return math.Floor((low + high) / 2)
+	if pointer-low < high-pointer {
+		return pointer - ahead(pointer-low)
 	}
-	return math.Min(math.Max(pointer, low+half), high-half)
+	return pointer + ahead(high-pointer)
 }

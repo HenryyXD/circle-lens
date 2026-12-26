@@ -91,8 +91,8 @@ type Scene struct {
 	Theme                Theme
 	// Label is the zoom label sprite (premultiplied), drawn centred under the glass; nil for none.
 	Label *Image
-	// OffsetX and OffsetY are how far the pointer is from the glass's centre, in pixels at its full size:
-	// not 0 only where the glass has stopped at the edge of the screen (lens.GlassPlace).
+	// OffsetX and OffsetY are how far from the glass's centre it shows what is under the pointer, in pixels at
+	// its full size: not 0 only near an edge of the screen (lens.GlassFocus).
 	OffsetX, OffsetY float64
 	// EdgeRamp eases the zoom off in a thin band at the rim, like a convex glass (see edgeRampBand).
 	EdgeRamp bool

@@ -13,7 +13,7 @@ The original here is version 1.2.3, which this fork is built from.
 | **Resize while it's open** | no | <kbd>Alt</kbd> + <kbd>Shift</kbd> + arrow keys (rectangle only) |
 | **Zoom, open and close with the mouse alone** | no | hold mouse 5 and turn the wheel, or left-click |
 | **Enlarged text** | smoothed, so a little soft | sharper edges, with three levels of sharpness |
-| **At the edge of a monitor** | the lens spills onto the next monitor | the lens stops at the edge |
+| **At the edge of a monitor** | you see the edge once the pointer is on it | you see the edge before the pointer gets there |
 | **Zoom out when moving fast** | on | off (you can turn it on) |
 | **Automatic updates** | on | off, because an update would install the original |
 
@@ -53,6 +53,16 @@ Right-click the tray icon, then **Sharpness**, or open the settings panel: **Off
 On Windows the graphics card does this (Direct3D 11), and the processor does if the card can't. It happens once for each capture, on its own thread, so frames don't wait for it. There is no AI, and nothing leaves the computer.
 
 The code is in [magnify.go](../desktop/internal/render/magnify.go) and [graphics_windows.go](../desktop/cmd/circle-lens/graphics_windows.go).
+
+## At the edges of the screen
+
+The pointer is always in the middle of the lens. Near an edge, part of the lens goes off the screen, and the picture runs ahead of the pointer: when the lens touches the edge, it already shows the screen right up to it. A lens wider than half the monitor shows it once the pointer is within a quarter of the monitor from the edge. The same goes for the height.
+
+This means that near an edge, the middle of the lens shows a point a little further towards the edge than where the pointer is. A click lands where the pointer is. Right at the edge, and away from the edges, the two are the same.
+
+The lens doesn't continue on the next monitor.
+
+The code is in [place.go](../desktop/internal/lens/place.go).
 
 ## Smoother movement
 

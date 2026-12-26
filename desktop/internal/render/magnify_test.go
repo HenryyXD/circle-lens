@@ -78,7 +78,7 @@ func TestMagnifiedPictureIsUnderThePointer(t *testing.T) {
 	if got := pixel(composeSharp(capture, pointerX, pointerY, 2, 0), x, y); absDiff(got[0], wantX) > 1 || absDiff(got[1], wantY) > 1 {
 		t.Errorf("under the pointer is %v, want about [%d %d]", got, wantX, wantY)
 	}
-	// The glass has stopped at an edge: the pointer is 90 px right of its centre, and its point with it.
+	// Near an edge, what is under the pointer can be 90 px right of the glass's centre.
 	if got := pixel(composeSharp(capture, pointerX, pointerY, 2, 90), x+90, y); absDiff(got[0], wantX) > 1 {
 		t.Errorf("under a pointer off the centre is x=%d, want %d", got[0], wantX)
 	}
@@ -93,8 +93,9 @@ func TestGlassAtTheEdgeIsFull(t *testing.T) {
 		}
 		capture.Pixels = capture.Pixels[:500*400*4]
 		capture.Magnify(zoom, SharpenSoft, nil)
-		centre := lens.GlassCentre(0.5, 200, 0, 1000)
-		canvas := composeSharp(capture, 0.5, 200, zoom, 0.5-centre)
+		// The glass, 200 px either side of the pointer, just touches the left edge.
+		focus := lens.GlassFocus(200, 200, zoom, 0, 1000)
+		canvas := composeSharp(capture, 200, 200, zoom, (200-focus)*zoom)
 		inside := composeSharp(capture, 250.5, 200, zoom, 0)
 		for x := 2; x < 398; x++ {
 			if got, want := pixel(canvas, Pad(1)+x, Pad(1)+100), pixel(inside, Pad(1)+x, Pad(1)+100); !bytes.Equal(got, want) {
